@@ -645,10 +645,11 @@ body {
     flex: 1 1 auto !important;
     min-height: 0 !important;
     overflow: hidden !important;
-    justify-content: center !important;
+    justify-content: flex-start !important;
     display: flex !important;
     flex-direction: column !important;
     align-items: center !important;
+    gap: 1.5mm !important;
     margin-bottom: 0 !important;
   }
 
@@ -722,4 +723,30 @@ body {
   }
 
   /* Garder la disposition A4 choisie même sur un petit écran. */
+}
+.client-pair-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  text-align: left;
+}
+
+.client-pair-table th,
+.client-pair-table td {
+  border: 1px solid #999;
+  padding: 5px 7px;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.client-pair-table th {
+  font-weight: 700;
+  background: #f1f1f1;
+}
+
+.client-pair-table th:first-child,
+.client-pair-table td:first-child {
+  width: 38%;
 }

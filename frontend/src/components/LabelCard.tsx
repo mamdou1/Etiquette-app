@@ -1,9 +1,4 @@
-import {
-  groupedStatisticsText,
-  pairingText,
-  statisticsText,
-  sourceRows,
-} from '../utils/qrStatistics';
+import { sourceRows } from '../utils/qrStatistics';
 import LabelEditorModal from './LabelEditorModal';
 import { labelToRecord, StoredLabel } from '../services/labelService';
 import React, { useMemo, useState, useEffect } from "react";
@@ -249,213 +244,106 @@ const getDisplayLabel = (key: string): string => {
   // ─── Données QR ────────────────────────────────────────────
 
   // ─── Répartition des dossiers et génération des QR ────────
-  const qrContent = useMemo(() => {
-    const originalRows = sourceRows(record);
-    const dossierCount = Math.max(1, Number(record.__dossierCount) || 1);
 
-    // Sans lignes sources, impossible de répartir fidèlement les dossiers.
-    if (!originalRows && dossierCount > 15) {
-      return {
-        batches: [],
-        parts: [],
-        error: "Impossible de répartir les dossiers : les lignes sources de cette boîte ne sont pas disponibles. Réimportez le fichier Excel.",
-      };
+const qrContent = useMemo(() => {
+  const rows = sourceRows(record);
+
+  if (!rows || !rows.length) {
+    return {
+      batches: [],
+      parts: [],
+      error:
+        "Impossible de calculer les statistiques : les lignes sources des dossiers ne sont pas disponibles. Réimportez le fichier Excel.",
+    };
+  }
+
+  // Rechercher automatiquement la colonne Nature.
+  const natureField =
+    metaFields.find(
+      (field) =>
+        normalizeText(field.name).includes("nature") ||
+        normalizeText(field.label).includes("nature")
+    ) ||
+    allFields
+      .filter((field) => normalizeText(field).includes("nature"))
+      .map((field) => ({ name: field, label: field }))[0];
+
+  if (!natureField) {
+    return {
+      batches: [],
+      parts: [],
+      error: "La colonne Nature des dossiers est introuvable.",
+    };
+  }
+
+  // Compter les dossiers pour chaque nature.
+  const counts = new Map<string, number>();
+
+  rows.forEach((row) => {
+    let rawValue =
+      row[natureField.name] ??
+      row[natureField.label];
+
+    // Recherche complémentaire si le nom exact du champ diffère.
+    if (rawValue === undefined || rawValue === null) {
+      const matchingEntry = Object.entries(row).find(
+        ([key]) =>
+          normalizeText(key) === normalizeText(natureField.name) ||
+          normalizeText(key) === normalizeText(natureField.label)
+      );
+
+      rawValue = matchingEntry?.[1];
     }
 
-    // Un groupe contient au maximum 15 dossiers.
-    const groups: Array<Record<string, unknown>[] | null> = originalRows
-      ? Array.from(
-          { length: Math.ceil(originalRows.length / 15) },
-          (_, index) => originalRows.slice(index * 15, (index + 1) * 15)
-        )
-      : [null];
+    const nature = String(rawValue ?? "").trim() || "Non renseignée";
 
-    const batches = groups.map((group, index) => {
-      const qrRecord: LabelRecord = group
-        ? {
-            ...record,
-            __sourceRows: JSON.stringify(group),
-            __dossierCount: String(group.length),
-          }
-        : record;
+    counts.set(nature, (counts.get(nature) || 0) + 1);
+  });
 
-      // Récupérer les valeurs du QR concerné.
-      const getQrFieldValue = (key: string): string => {
-        const direct = qrRecord[key];
+  // Construire un QR court et facile à scanner.
+  const natureLines = [...counts.entries()]
+    .sort(([a], [b]) =>
+      a.localeCompare(b, "fr", { numeric: true })
+    )
+    .map(
+      ([nature, count]) =>
+        `• ${nature} : ${count} dossier${count > 1 ? "s" : ""}`
+    );
 
-        if (direct !== undefined && direct !== null && direct !== "") {
-          return formatValue(direct);
-        }
+  const content = [
+    `BOÎTE : ${boxNumber}`,
+    "",
+    `NOMBRE TOTAL DE DOSSIERS : ${rows.length}`,
+    "",
+    "RÉPARTITION PAR NATURE",
+    "",
+    ...natureLines,
+  ].join("\n");
 
-        const meta = (qrRecord as any).metaValues as
-          | Record<string, unknown>
-          | undefined;
+  const split = splitQrContent(content, boxNumber);
 
-        const metaValue = meta?.[key];
-
-        if (metaValue !== undefined && metaValue !== null && metaValue !== "") {
-          return formatValue(metaValue as LabelValue);
-        }
-
-        const fallback = getValue(qrRecord, key);
-
-        return fallback !== undefined && fallback !== null && fallback !== ""
-          ? formatValue(fallback)
-          : "";
-      };
-
-      const qrLabel = (name: string, label: string) => {
-        const isAgence = [name, label].some((value) =>
-          normalizeText(value).replace(/[^a-z0-9]/g, "") === "agence" ||
-          normalizeText(value).replace(/[^a-z0-9]/g, "") === "nomagence" ||
-          normalizeText(value).replace(/[^a-z0-9]/g, "") === "agencenom" ||
-          normalizeText(value).replace(/[^a-z0-9]/g, "") === "nomdelagence"
-        );
-
-        return isAgence ? "Service Producteur" : label;
-      };
-
-      const fieldsToUse =
-        metaFields.length > 0
-          ? metaFields
-          : allFields.map((f) => ({
-              name: f,
-              label: f,
-              field_type: "text",
-            }));
-
-      const hiddenColumns = qrStatistics.hiddenColumns || [];
-
-      const boxNumberHidden = fieldsToUse.some(
-        (field) =>
-          hiddenColumns.includes(field.name) &&
-          [field.name, field.label].some(isBoxField)
-      );
-
-      const lines: string[] = [
-        ...(boxNumberHidden ? [] : [`• N° Boîte : ${boxNumber}`]),
-        `• Nombre de dossiers : ${group?.length ?? dossierCount}`,
-      ];
-
-      const paired = pairingText(qrRecord, qrStatistics, metaFields);
-
-      const groupedFields = qrStatistics.groupedEnabled
-        ? [
-            qrStatistics.groupedPrimaryField,
-            ...(qrStatistics.groupedSecondaryFields || []),
-            qrStatistics.groupedValueField,
-          ].filter(Boolean)
-        : [];
-
-      for (const field of fieldsToUse) {
-        if (hiddenColumns.includes(field.name)) continue;
-        if (groupedFields.includes(field.name)) continue;
-
-        if (
-          [field.name, field.label].some(isBoxField)
-        ) continue;
-
-        if (
-          qrStatistics.pairingEnabled &&
-          [
-            qrStatistics.pairingLabelField,
-            ...qrStatistics.pairingValueFields,
-          ].includes(field.name)
-        ) continue;
-
-        const value =
-          getQrFieldValue(field.name) ||
-          getQrFieldValue(field.label);
-
-        if (value) {
-          lines.push(
-            `• ${qrLabel(field.name, field.label)} : ${value.replace(/[\r\n]+/g, ", ")}`
-          );
-        }
-      }
-
-      if (paired) lines.push(paired);
-
-      const summary = statisticsText(qrRecord, qrStatistics, metaFields);
-      if (summary) lines.push(summary);
-
-      const groupedSummary = groupedStatisticsText(
-        qrRecord,
-        qrStatistics,
-        metaFields
-      );
-
-      if (groupedSummary) lines.push(groupedSummary);
-
-      const firstDossier = group ? index * 15 + 1 : 1;
-      const lastDossier = group
-        ? firstDossier + group.length - 1
-        : dossierCount;
-
-      const header =
-        `BOÎTE : ${boxNumber}\n` +
-        `QR ${index + 1}/${groups.length} — ` +
-        `Dossiers ${firstDossier}-${lastDossier}\n\n`;
-
-      const content = header + lines.join("\n\n");
-
-const contentBytes = new TextEncoder().encode(content).length;
-
-console.log(
-  `Boîte ${boxNumber} - QR ${index + 1}/${groups.length}`,
-  {
-    dossiers: group?.length ?? dossierCount,
-    tailleOctets: contentBytes,
-    limite: 2500,
-    contenu: content,
-  }
-);
-
-// Chaque groupe doit tenir dans un seul QR.
-
-
-      // Chaque groupe doit tenir dans un seul QR.
-      // On refuse de découper un groupe en plusieurs QR.
-      const split = splitQrContent(content, boxNumber);
-      const actualBytes = new TextEncoder().encode(content).length;
-
-if (actualBytes > QR_BYTE_LIMIT) {
-  return {
-    record: qrRecord,
-    dossierCount: group?.length ?? dossierCount,
-    error:
-      `Le groupe ${index + 1} (${group?.length ?? dossierCount} dossiers) ` +
-      `contient ${actualBytes} octets. La limite est de 2500 octets.`,
-  };
-}
-
-      if (split.error || split.parts.length !== 1) {
-        return {
-          record: qrRecord,
-          dossierCount: group?.length ?? dossierCount,
-          error:
-            `Le groupe ${index + 1} (${group?.length ?? dossierCount} dossiers) ` +
-            `dépasse la capacité d'un QR. Réduisez les champs ou les statistiques associées.`,
-        };
-      }
-
-      return {
-        record: qrRecord,
-        dossierCount: group?.length ?? dossierCount,
-        value: split.parts[0],
-      };
-    });
-
-    const failedBatch = batches.find((batch) => batch.error);
-
+  if (split.error || split.parts.length !== 1) {
     return {
-      batches,
-      parts: failedBatch
-        ? []
-        : batches.map((batch) => batch.value!),
-      error: failedBatch?.error,
+      batches: [],
+      parts: [],
+      error:
+        "Le résumé dépasse la capacité d'un QR code. Vérifiez les valeurs de la colonne Nature.",
     };
-  }, [record, allFields, boxNumber, metaFields, qrStatistics]);
+  }
+
+  return {
+    batches: [
+      {
+        record,
+        dossierCount: rows.length,
+        value: split.parts[0],
+      },
+    ],
+    parts: split.parts,
+    error: undefined,
+  };
+}, [record, allFields, boxNumber, metaFields]);
+
 
 
 
@@ -464,6 +352,7 @@ if (actualBytes > QR_BYTE_LIMIT) {
   const [selectedQrIndex, setSelectedQrIndex] = useState(0);
 
   const fieldCount = displayValues.length;
+  
 
   // ─── Tailles ──────────────────────────────────────────────
   const getValueSize = () => {
@@ -515,13 +404,13 @@ if (actualBytes > QR_BYTE_LIMIT) {
       }} />}
       {/* NOM DE L'AGENCE en haut - Utilise agenceSize */}
       {agenceValue && (
-        <div className="label-agency text-center mb-5 pb-4 border-b-2 border-border/60">
+        <div className="label-agency text-center mb-2 pb-4 border-b-2 border-border/60">
           <span
             className="font-mono font-extrabold text-primary tracking-wider"
             style={{
               fontSize: `${fontSize.agenceSize}px`,
               letterSpacing: "0.15em",
-              lineHeight: "1.8",
+              lineHeight: "1.4",
               display: "block",
               fontFamily: fontFamily,
             }}
@@ -543,7 +432,7 @@ if (actualBytes > QR_BYTE_LIMIT) {
             style={{
               display: "flex",
               flexDirection: "column",
-              gap: valueSpacing,
+              gap: "1.5mm",
             }}
           >
 
@@ -564,10 +453,9 @@ if (actualBytes > QR_BYTE_LIMIT) {
     return (
       <div
         key={index}
-        className="font-mono p-3 rounded bg-white/50 hover:bg-white/80 transition-colors"
-      >
+        className="font-mono p-1.5 rounded bg-white/50 hover:bg-white/80 transition-colors"      >
         <div
-          className="text-sm font-bold text-gray-700 mb-2"
+          className="text-sm font-bold text-gray-700 mb-1"
           style={{ fontFamily }}
         >
           {displayLabel}
@@ -597,10 +485,10 @@ if (actualBytes > QR_BYTE_LIMIT) {
   return (
     <div
       key={index}
-      className="font-mono p-3 rounded bg-white/50 hover:bg-white/80 transition-colors"
+      className="font-mono p-1.5 rounded bg-white/50 hover:bg-white/80 transition-colors"
     >
       <div
-        className="text-sm font-bold text-gray-700 mb-2"
+        className="text-sm font-bold text-gray-700 mb-1"
         style={{ fontFamily }}
       >
         {displayLabel}
@@ -613,7 +501,7 @@ if (actualBytes > QR_BYTE_LIMIT) {
           fontFamily,
           whiteSpace: "normal",
           wordBreak: "break-word",
-          lineHeight: "2.0",
+          lineHeight: "1.4",
         }}
       >
         {value || "—"}
@@ -844,6 +732,12 @@ function getValue(record: LabelRecord, key: string): LabelValue | undefined {
   }
 
   return undefined;
+}
+function splitClientValues(value: string): string[] {
+  return String(value)
+    .split(/\s*[,;\n|]\s*/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 export default React.memo(LabelCard);
