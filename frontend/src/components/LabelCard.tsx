@@ -10,6 +10,7 @@ import { LabelRecord, LabelSize, LabelValue } from "../types";
 import { useSettings } from "../contexts/SettingsContext";
 import formatProductionDates from "../utils/formatProductionDates";
 import { QR_BYTE_LIMIT, splitQrContent } from "../utils/qrParts";
+import { mergeClientFields, isClientNameField, isClientNumberField } from "../utils/clientPairs";
 import { joinLabelFieldRange } from "../utils/labelFieldRange";
 
 interface Props {
@@ -126,6 +127,7 @@ const getDisplayLabel = (key: string): string => {
     }
 
     for (const field of visibleFields) {
+      if (isClientNameField(field) || isClientNumberField(field)) continue;
       const lowerField = field.toLowerCase();
       if (
         lowerField.includes("agence") ||
@@ -139,6 +141,10 @@ const getDisplayLabel = (key: string): string => {
 
     if (metaFields.length > 0) {
       for (const mf of metaFields) {
+        if (
+          isClientNameField(mf.name) || isClientNameField(mf.label) ||
+          isClientNumberField(mf.name) || isClientNumberField(mf.label)
+        ) continue;
         const lowerLabel = mf.label.toLowerCase();
         const lowerName = mf.name.toLowerCase();
         if (
@@ -156,6 +162,7 @@ const getDisplayLabel = (key: string): string => {
     }
 
     for (const key of Object.keys(record)) {
+      if (isClientNameField(key) || isClientNumberField(key)) continue;
       const lowerKey = key.toLowerCase();
       if (
         lowerKey.includes("agence") ||
@@ -172,7 +179,7 @@ const getDisplayLabel = (key: string): string => {
 
   // ─── Récupération des valeurs (EXCLURE l'agence) ─────────
   const displayValues = useMemo(() => {
-    const result: Array<{ name: string; value: string }> = [];
+    const result: Array<{ name: string; value: string; multiline?: boolean }> = [];
     const finish = () => {
       const boxFields = result.filter((field) => isNumberField(field.name));
       const preferred =
@@ -185,7 +192,7 @@ const getDisplayLabel = (key: string): string => {
         .map((field) =>
           isNumberField(field.name) ? { ...field, value: boxNumber } : field,
         );
-      return joinLabelFieldRange(unique, fieldRange);
+      return mergeClientFields(joinLabelFieldRange(unique, fieldRange), sourceRows(record));
     };
 
     if (metaFields.length > 0) {
@@ -436,7 +443,7 @@ const qrContent = useMemo(() => {
             }}
           >
 
-{displayValues.map(({ name, value }, index) => {
+{displayValues.map(({ name, value, multiline }, index) => {
   const isBoxNumber = isNumberField(name);
 
   const datePattern = /\d{2}\/\d{2}\/\d{4}/g;
@@ -447,7 +454,7 @@ const qrContent = useMemo(() => {
     : name;
 
   // Affichage des champs contenant plusieurs dates
-  if (found && found.length > 1 && !value.includes(" à ")) {
+  if (!multiline && found && found.length > 1 && !value.includes(" à ")) {
     const groups = formatProductionDates(found);
 
     return (
@@ -499,7 +506,7 @@ const qrContent = useMemo(() => {
         style={{
           fontSize: valueSize,
           fontFamily,
-          whiteSpace: "normal",
+          whiteSpace: multiline ? "pre-line" : "normal",
           wordBreak: "break-word",
           lineHeight: "1.4",
         }}
