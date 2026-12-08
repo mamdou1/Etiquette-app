@@ -4,12 +4,14 @@ import { SettingsProvider } from "./contexts/SettingsContext";  // ✅ AJOUTER C
 import Layout from "./components/Layout";
 import Home from "./pages/Home";
 import AgencePage from "./pages/AgencePage";
-import RecherchePage from "./pages/RecherchePage";
+import RechercheHub from "./pages/RechercheHub";
 import AuthPage from "./pages/AuthPage";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { AuthProvider } from "./contexts/AuthContext";
 import UsersPage from "./pages/UsersPage";
 import TypeDocumentPage from "./pages/TypeDocumentPage";
+import DossiersPage from "./pages/DossiersPage";
+import StatsPage from "./pages/StatsPage";
 import "./styles/index.css";
 
 function App() {
@@ -43,7 +45,19 @@ function App() {
 
             <Route path="/recherche" element={
               <ProtectedRoute>
-                <Layout><RecherchePage /></Layout>
+                <Layout><RechercheHub /></Layout>
+              </ProtectedRoute>
+            } />
+
+            <Route path="/statistiques" element={
+              <ProtectedRoute>
+                <Layout><StatsPage /></Layout>
+              </ProtectedRoute>
+            } />
+
+            <Route path="/dossiers" element={
+              <ProtectedRoute>
+                <Layout><DossiersPage /></Layout>
               </ProtectedRoute>
             } />
 

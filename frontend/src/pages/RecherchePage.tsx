@@ -1,3 +1,6 @@
+import { getTypesByAgence, estArchiveHistorique } from "../services/typeDocumentService";
+import BoiteDossiersPanel from "../components/BoiteDossiersPanel";
+import { useNavigate } from "react-router-dom";
 import React, { useState, useEffect, useMemo } from "react";
 import { paginateSearchResults } from "../utils/searchPagination";
 import { useSettings } from "../contexts/SettingsContext";
@@ -50,6 +53,8 @@ const extractLocation = (metaValues: Record<string, any>) => {
 
 const RecherchePage: React.FC = () => {
   const { setVisibleFields } = useSettings();
+  const navigate = useNavigate();
+  const [boiteOuverte, setBoiteOuverte] = useState<string | null>(null);
 
   // ─── États ──────────────────────────────────────────────────
   const [filters, setFilters] = useState<SearchFilters>({
@@ -94,7 +99,7 @@ const RecherchePage: React.FC = () => {
         if (response.success) {
           setFilterOptions({
             agences: response.data.agences || [],
-            types: response.data.types || [],
+            types: (response.data.types || []).filter((t: { nom: string }) => !estArchiveHistorique(t.nom)),
             annees: response.data.annees || [],
             rayons: response.data.rayons || [],
             travers: response.data.travers || [],
@@ -106,6 +111,29 @@ const RecherchePage: React.FC = () => {
     };
     loadFilters();
   }, []);
+
+  // ─── Types limités au service producteur choisi ─────────────
+  const [typesDuService, setTypesDuService] = useState<{ id: number; nom: string }[] | null>(null);
+  useEffect(() => {
+    const agence = filterOptions.agences.find((a) => a.nom === filters.agence);
+    if (!agence) {
+      setTypesDuService(null);
+      return;
+    }
+    let annule = false;
+    getTypesByAgence(agence.id)
+      .then((response) => {
+        if (annule) return;
+        const liste = (response.data || []).map((t: { id: number; nom: string }) => ({ id: t.id, nom: t.nom }));
+        setTypesDuService(liste);
+        setFilters((prev) =>
+          prev.type && !liste.some((t: { nom: string }) => t.nom === prev.type) ? { ...prev, type: "" } : prev,
+        );
+      })
+      .catch(() => { if (!annule) setTypesDuService(null); });
+    return () => { annule = true; };
+  }, [filters.agence, filterOptions.agences]);
+  const typesAffiches = typesDuService ?? filterOptions.types;
 
   // ─── Recherche ──────────────────────────────────────────────
   const handleSearch = async (e?: React.FormEvent) => {
@@ -125,7 +153,11 @@ const RecherchePage: React.FC = () => {
 
       const response = await search(cleanFilters);
       if (response.success) {
-        setResults(response.data);
+        setResults(
+          response.data
+            .map((r: any) => ({ ...r, types: (r.types || []).filter((t: { nom: string }) => !estArchiveHistorique(t.nom)) }))
+            .filter((r: any) => r.types.length > 0),
+        );
         setVisibleFields([
           "numero_boite",
           "agence_nom",
@@ -213,7 +245,7 @@ const RecherchePage: React.FC = () => {
                 className="ui-field"
               >
                 <option value="">Tous les types</option>
-                {filterOptions.types.map((type) => (
+                {typesAffiches.map((type) => (
                   <option key={type.id} value={type.nom}>
                     {type.nom}
                   </option>
@@ -603,12 +635,43 @@ const RecherchePage: React.FC = () => {
                                                       {boite.numero_boite}
                                                     </span>
                                                   </div>
+                                                  <div className="flex items-center gap-2">
+                                                    <button
+                                                      type="button"
+                                                      className="ui-button text-xs"
+                                                      onClick={() => {
+                                                        const cle = `${result.id}-${type.id}-${boite.numero_boite}`;
+                                                        setBoiteOuverte(boiteOuverte === cle ? null : cle);
+                                                      }}
+                                                    >
+                                                      {boiteOuverte === `${result.id}-${type.id}-${boite.numero_boite}` ? "Fermer la boîte" : "📂 Ouvrir la boîte"}
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      className="ui-button text-xs"
+                                                      onClick={() =>
+                                                        navigate(
+                                                          `/agences?agence=${result.id}&type=${type.id}&boite=${encodeURIComponent(boite.numero_boite)}&annee=${encodeURIComponent(annee.annee)}&imprimer=1`,
+                                                        )
+                                                      }
+                                                    >
+                                                      🖨️ Imprimer l'étiquette
+                                                    </button>
+                                                  </div>
                                                 </div>
+
+                                                {boiteOuverte === `${result.id}-${type.id}-${boite.numero_boite}` && (
+                                                  <BoiteDossiersPanel
+                                                    agenceId={result.id}
+                                                    typeId={type.id}
+                                                    numeroBoite={String(boite.numero_boite)}
+                                                  />
+                                                )}
 
                                                 {/* ✅ EMPLACEMENT EN GRAND */}
                                                 {rayon || travers ? (
                                                   <div className="bg-gradient-to-r from-blue-50 via-purple-50 to-blue-50 p-4 border-b border-border">
-                                                    <p className="text-[10px] text-muted font-mono uppercase tracking-widest mb-2 font-bold">
+                                                    <p className="text-xs text-muted font-mono uppercase tracking-widest mb-2 font-bold">
                                                       📍 Emplacement physique
                                                     </p>
                                                     <div className="flex gap-8 items-center">
@@ -652,7 +715,7 @@ const RecherchePage: React.FC = () => {
                                                           key={key}
                                                           className="flex flex-col"
                                                         >
-                                                          <span className="text-[10px] text-muted uppercase tracking-wide">
+                                                          <span className="text-sm font-bold text-primary uppercase tracking-wide">
                                                             {(val as any)
                                                               .label || key}
                                                           </span>

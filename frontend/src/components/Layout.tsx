@@ -12,9 +12,11 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
 
   const navItems = [
     { path: "/", label: "Étiquettes" },
-    { path: "/agences", label: "Agences" },
+    { path: "/agences", label: "Services producteurs" },
     { path: "/types-document", label: "Types"},
     { path: "/recherche", label: "Recherche"},
+    { path: "/dossiers", label: "Dossiers"},
+    { path: "/statistiques", label: "Statistiques"},
     ...(user?.role === "admin" ? [{ path: "/utilisateurs", label: "Utilisateurs"}] : []),
   ];
 
@@ -63,7 +65,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               </span>
               <div className="hidden text-right leading-tight sm:block">
                 <p className="max-w-36 truncate font-sans text-xs font-medium">{user?.nom}</p>
-                <button type="button" onClick={logout} className="mt-0.5 rounded-sm font-mono text-[10px] text-header-text/60 transition-colors duration-150 hover:text-header-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-header-text/70 motion-reduce:transition-none">Déconnexion</button>
+                <button type="button" onClick={logout} className="mt-0.5 rounded-sm font-mono text-xs text-header-text/60 transition-colors duration-150 hover:text-header-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-header-text/70 motion-reduce:transition-none">Déconnexion</button>
               </div>
               <div aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-full bg-header-active/30 font-mono text-sm font-bold ring-1 ring-header-text/15">
                 {user?.nom?.charAt(0).toUpperCase() || "U"}

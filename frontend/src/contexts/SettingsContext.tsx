@@ -34,6 +34,8 @@ interface SettingsContextValue {
   labelsPerPage: LabelsPerPage;
   labelLayout: 'auto' | 'row';
   setLabelLayout: (layout: 'auto' | 'row') => void;
+  orientation: 'landscape' | 'portrait';
+  setOrientation: (o: 'landscape' | 'portrait') => void;
 
   // Actions
   setCols: (cols: ColumnCount) => void;
@@ -52,6 +54,9 @@ interface SettingsContextValue {
   clearFilters: () => void;
   toggleField: (key: string) => void;
   reorderFields: (startIndex: number, endIndex: number) => void;
+  // Modèle d'étiquette figé par type de document
+  getModele: () => Record<string, any>;
+  applyModele: (modele: Record<string, any>) => void;
 }
 
 const SettingsContext = createContext<SettingsContextValue | undefined>(
@@ -85,6 +90,7 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({
   const [filters, setFilters] = useState<FieldFilters>({});
   const [labelsPerPage, setLabelsPerPage] = useState<LabelsPerPage>(2);
   const [labelLayout, setLabelLayout] = useState<'auto' | 'row'>('auto');
+  const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
   const [showQr, setShowQr] = useState(true);
   const [valueSpacing, setValueSpacing] = useState(0);
   const [qrSpacing, setQrSpacing] = useState(12);
@@ -122,6 +128,29 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({
     });
   };
 
+  const getModele = () => ({
+    cols, size, fontSize, fontStyle, fontFamily, visibleFields, labelsPerPage, labelLayout, orientation,
+    showQr, valueSpacing, qrSpacing, boxPrefix, qrStatistics,
+  });
+
+  const applyModele = (m: Record<string, any>) => {
+    if (!m || typeof m !== 'object') return;
+    if (m.cols !== undefined) setCols(m.cols);
+    if (m.size !== undefined) setSize(m.size);
+    if (m.fontSize) setFontSize(m.fontSize);
+    if (m.fontStyle) setFontStyle(m.fontStyle);
+    if (m.fontFamily) setFontFamily(m.fontFamily);
+    if (Array.isArray(m.visibleFields)) setVisibleFields(m.visibleFields);
+    if (m.labelsPerPage !== undefined) setLabelsPerPage(m.labelsPerPage);
+    if (m.labelLayout) setLabelLayout(m.labelLayout);
+    if (m.orientation === 'portrait' || m.orientation === 'landscape') setOrientation(m.orientation);
+    if (m.showQr !== undefined) setShowQr(m.showQr);
+    if (m.valueSpacing !== undefined) setValueSpacing(m.valueSpacing);
+    if (m.qrSpacing !== undefined) setQrSpacing(m.qrSpacing);
+    if (m.boxPrefix !== undefined) setBoxPrefix(m.boxPrefix);
+    if (m.qrStatistics) setQrStatistics(m.qrStatistics);
+  };
+
   return (
     <SettingsContext.Provider
       value={{
@@ -141,6 +170,8 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({
         labelsPerPage,
         labelLayout,
         setLabelLayout,
+        orientation,
+        setOrientation,
         setCols,
         setSize,
         setFontSize,
@@ -153,6 +184,8 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({
         clearFilters,
         toggleField,
         reorderFields,
+        getModele,
+        applyModele,
       }}
     >
       {children}

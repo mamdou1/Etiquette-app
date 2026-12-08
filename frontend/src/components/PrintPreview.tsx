@@ -57,10 +57,23 @@ const PrintPreview = React.forwardRef<PrintPreviewHandle, Props>(({
   const buttonPrintPendingRef = useRef(false);
   const printStartedAt = useRef(0);
   const pageChangeStartedAt = useRef<number | null>(null);
-  const { fontSize, fontStyle, labelsPerPage: contextLabelsPerPage, labelLayout, filters } = useSettings();
+  const { fontSize, fontStyle, labelsPerPage: contextLabelsPerPage, labelLayout, orientation, filters } = useSettings();
 
   const itemsPerPage = contextLabelsPerPage || propLabelsPerPage || 2;
-  const gridLayout = getLabelLayout(itemsPerPage, labelLayout);
+  const isPortrait = orientation === 'portrait';
+  const baseLayout = getLabelLayout(itemsPerPage, labelLayout);
+  // En portrait, on échange colonnes et rangées (2 étiquettes = 1 colonne × 2 rangées).
+  const gridLayout = isPortrait ? { columns: baseLayout.rows, rows: baseLayout.columns } : baseLayout;
+
+  // Le format de page d'impression ne peut pas dépendre d'une classe CSS : on l'injecte.
+  useEffect(() => {
+    if (!isPortrait) return undefined;
+    const style = document.createElement('style');
+    style.setAttribute('data-print-orientation', 'portrait');
+    style.textContent = '@media print { @page { size: 210mm 297mm; margin: 0; } }';
+    document.head.appendChild(style);
+    return () => { style.remove(); };
+  }, [isPortrait]);
 
   // Aplatir tous les records avec l'année
   const allRecords = useMemo<FlatRecord[]>(() => {
@@ -256,7 +269,7 @@ const PrintPreview = React.forwardRef<PrintPreviewHandle, Props>(({
   };
 
   const renderPage = (pageIndex: number, pageRecords: FlatRecord[]) => (
-    <div key={pageIndex} className="a4-sheet a4-landscape mx-auto mb-6">
+    <div key={pageIndex} className={`a4-sheet ${isPortrait ? 'a4-portrait' : 'a4-landscape'} mx-auto mb-6`}>
       <div className={`label-grid ${gridClass}`} style={gridStyle}>
         {pageRecords.map((item, idx) => (
           <div key={`${item.boxNumber}-${idx}-${pageIndex}`} className="label-grid-cell">

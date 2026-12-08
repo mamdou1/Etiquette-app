@@ -2,6 +2,8 @@ import { labelToRecord, StoredLabel } from '../services/labelService';
 import React, { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { isBoxField } from '../utils/boxField';
 import FileUpload from "../components/FileUpload";
+import ServiceSelect from "../components/ServiceSelect";
+import { useModeleEtiquette } from "../components/useModeleEtiquette";
 import SettingsPanel from "../components/SettingsPanel";
 import PrintPreview, { PrintPreviewHandle } from "../components/PrintPreview";
 import { uploadExcel } from "../services/api";
@@ -244,6 +246,7 @@ const Home: React.FC = () => {
   const [types, setTypes] = useState<TypeDocument[]>([]);
   const [selectedAgenceId, setSelectedAgenceId] = useState<number | null>(null);
   const [selectedTypeId, setSelectedTypeId] = useState<number | null>(null);
+  const modeleEtiquette = useModeleEtiquette(selectedTypeId, true);
   const [loadingAgences, setLoadingAgences] = useState(false);
 
   useEffect(() => {
@@ -558,57 +561,36 @@ const Home: React.FC = () => {
   return (
     <div className="flex flex-1 min-h-[calc(100vh-120px)]">
       {!hasData ? (
-        <main className="flex-1 flex items-center justify-center">
-          <div className="w-full max-w-md">
-            <div className="text-center mb-6">
-              <svg
-                className="mx-auto mb-4 opacity-20"
-                width="72"
-                height="72"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="rgb(var(--color-primary))"
-                strokeWidth="0.8"
-              >
-                <rect x="3" y="3" width="7" height="7" />
-                <rect x="14" y="3" width="7" height="7" />
-                <rect x="3" y="14" width="7" height="7" />
-                <rect x="14" y="14" width="7" height="7" />
-              </svg>
-              <h2 className="text-xl font-bold mb-1">
-                Importer un fichier Excel
-              </h2>
-              <p className="text-sm text-muted font-mono">
-                Les données seront regroupées par boîte et converties en étiquettes imprimables
+        <main className="flex-1 w-full">
+          <div className="mx-auto max-w-6xl py-2 lg:py-8">
+            <header className="mb-8 max-w-2xl">
+              <h1 className="text-3xl font-bold tracking-tight text-primary">Préparer des étiquettes</h1>
+              <p className="mt-2 text-base text-muted">
+                Importez le fichier Excel d’un service producteur. Les dossiers sont regroupés par boîte, puis mis en page pour l’impression.
               </p>
-              <p className="text-xs text-muted/60 font-mono mt-1">
-                📄 Supporte les fichiers avec plusieurs feuilles (une par année)
-              </p>
-            </div>
+            </header>
 
-            <div className="space-y-3 mb-4">
+            <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]">
+              <section aria-label="Importer un fichier" className="ui-card ui-card-raised p-6">
+                <h2 className="mb-5 text-lg font-bold text-primary">Fichier à importer</h2>
+            <div className="space-y-4">
               <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">
-                  Agence *
+                <label className="block text-sm font-medium text-primary mb-1.5">
+                  Service producteur
                 </label>
-                <select
-                  value={selectedAgenceId || ""}
-                  onChange={(e) => setSelectedAgenceId(Number(e.target.value))}
-                  className="ui-field w-full"
+                <ServiceSelect
+                  agences={agences}
+                  value={selectedAgenceId || null}
+                  onChange={(id) => setSelectedAgenceId(id ?? 0)}
+                  detail={(a) => (a.active ? "" : "inactive")}
                   disabled={loadingAgences}
-                >
-                  <option value="">Sélectionner une agence</option>
-                  {agences.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.nom} {!a.active && "(inactive)"}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Choisir un service"
+                />
               </div>
 
               <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">
-                  Type de document *
+                <label className="block text-sm font-medium text-primary mb-1.5">
+                  Type de document
                 </label>
                 <select
                   value={selectedTypeId || ""}
@@ -616,7 +598,7 @@ const Home: React.FC = () => {
                   className="ui-field w-full"
                   disabled={!selectedAgenceId || loadingAgences}
                 >
-                  <option value="">Sélectionner un type</option>
+                  <option value="">Choisir un type</option>
                   {types.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.nom} {!t.active && "(inactif)"}
@@ -624,14 +606,14 @@ const Home: React.FC = () => {
                   ))}
                 </select>
                 {selectedAgenceId && types.length === 0 && !loadingAgences && (
-                  <p className="text-xs text-amber-600 mt-1">
-                    ⚠️ Aucun type assigné à cette agence
+                  <p className="text-sm text-amber-700 mt-1.5">
+                    Aucun type n’est rattaché à ce service. Ajoutez-en un dans l’écran Types.
                   </p>
                 )}
               </div>
             </div>
 
-            <FileUpload onFile={handleFile} loading={loading || uploading} />
+            <div className="mt-5"><FileUpload onFile={handleFile} loading={loading || uploading} /></div>
 
             {error && (
               <div className="mt-3 p-4 rounded border border-red-500 bg-red-50">
@@ -748,82 +730,74 @@ const Home: React.FC = () => {
                   <span>🔗 {importStats.relations} relation(s) créée(s)</span>
                 </div>
                 {detectedFields.length > 0 && (
-                  <p className="mt-1 text-[10px] text-muted/60 font-mono">
+                  <p className="mt-1 text-xs text-muted/60 font-mono">
                     🔍 Champs détectés : {detectedFields.join(", ")}
                   </p>
                 )}
                 {sheetNames.length > 0 && (
-                  <p className="mt-1 text-[10px] text-muted/60 font-mono">
+                  <p className="mt-1 text-xs text-muted/60 font-mono">
                     📑 Feuilles : {sheetNames.join(", ")}
                   </p>
                 )}
               </div>
             )}
 
-            <div className="mt-6 border border-border bg-white p-4 rounded-lg">
-              <p className="font-mono text-[10px] text-muted uppercase tracking-widest mb-2">
-                Structure Excel attendue
-              </p>
-              <p className="text-xs text-muted/60 font-mono mb-2">
-                📌 Chaque feuille peut correspondre à une année (ex: 2021, 2022, 2023)
-              </p>
-              <table className="w-full text-xs font-mono border-collapse">
-                <thead>
-                  <tr className="bg-surface">
-                    {[
-                      "N° de la Boite",
-                      "Date de Production",
-                      "Type de Document",
-                      "Nom des caissiers",
-                      "Nom de l'Agence",
-                      "Année",
-                    ].map((h) => (
-                      <th
-                        key={h}
-                        className="border border-border px-2 py-1 text-left text-muted font-medium"
-                      >
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    {[
-                      "001/2023",
-                      "08/08/2023",
-                      "Pièces de caisse",
-                      "Djénéba C.",
-                      "DGEI",
-                      "2023",
-                    ].map((c, i) => (
-                      <td key={i} className="border border-border px-2 py-1">
-                        {c}
-                      </td>
-                    ))}
-                  </tr>
-                  <tr>
-                    {[
-                      "002/2023",
-                      "09/08/2023",
-                      "Pièces de caisse",
-                      "Moussa D.",
-                      "DGEI",
-                      "2023",
-                    ].map((c, i) => (
-                      <td key={i} className="border border-border px-2 py-1">
-                        {c}
-                      </td>
-                    ))}
-                  </tr>
-                </tbody>
-              </table>
+              </section>
+
+              <aside className="space-y-6">
+                <ol className="grid gap-4 sm:grid-cols-3">
+                  {[
+                    ["Importer", "Choisissez le service et le type, puis déposez le fichier Excel."],
+                    ["Vérifier", "Consultez les boîtes et leurs dossiers pour repérer les erreurs."],
+                    ["Imprimer", "Réglez le format de l’étiquette et lancez l’impression."],
+                  ].map(([titre, texte], i) => (
+                    <li key={titre} className="flex gap-3 sm:block">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary font-mono text-sm font-bold text-white sm:mb-3">{i + 1}</span>
+                      <div>
+                        <p className="font-bold text-primary">{titre}</p>
+                        <p className="mt-0.5 text-sm text-muted">{texte}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+
+                <div className="ui-card p-5">
+                  <h2 className="text-lg font-bold text-primary">Structure attendue du fichier</h2>
+                  <p className="mt-1 mb-4 text-sm text-muted">
+                    Une feuille par année est possible (par exemple 2021, 2022, 2023). La première ligne contient les en-têtes ci-dessous.
+                  </p>
+                  <div className="overflow-x-auto rounded border border-border">
+                    <table className="w-full min-w-[40rem] border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-surface-muted text-left">
+                          {["N° de la Boite","Date de Production","Type de Document","Nom des caissiers","Nom de l'Agence","Année"].map((h) => (
+                            <th key={h} className="whitespace-nowrap border-b border-border px-3 py-2 font-medium text-primary">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="font-mono text-sm">
+                        {[
+                          ["001/2023","08/08/2023","Pièces de caisse","Djénéba C.","DGEI","2023"],
+                          ["002/2023","09/08/2023","Pièces de caisse","Moussa D.","DGEI","2023"],
+                        ].map((row, r) => (
+                          <tr key={r} className="odd:bg-white even:bg-surface">
+                            {row.map((c, i) => (
+                              <td key={i} className="whitespace-nowrap border-t border-border px-3 py-2 text-muted">{c}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </aside>
             </div>
           </div>
         </main>
       ) : (
         <>
           <SettingsPanel
+            locked={modeleEtiquette.locked}
             statisticsRecords={statisticsRecords}
             fields={fields}
             filename={filename}

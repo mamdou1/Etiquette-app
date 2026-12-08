@@ -3,6 +3,7 @@ import React from 'react';
 import PrintPreview, { PrintPreviewHandle } from './PrintPreview';
 import SettingsPanel from './SettingsPanel';
 import { useSettings } from '../contexts/SettingsContext';
+import { useModeleEtiquette } from './useModeleEtiquette';
 
 interface PrintModalProps {
   onLabelSaved?: (label: StoredLabel) => void;
@@ -42,6 +43,8 @@ const PrintModal: React.FC<PrintModalProps> = ({
   metaFields = [],
 }) => {
   const previewRef = React.useRef<PrintPreviewHandle>(null);
+  const typeIdModele = Number(boxes[0]?.records?.[0]?.__typeId) || null;
+  const modele = useModeleEtiquette(typeIdModele, isOpen);
   const { 
     visibleFields: contextVisibleFields, 
     cols, 
@@ -71,13 +74,14 @@ const PrintModal: React.FC<PrintModalProps> = ({
       return;
     }
     if (!fieldsKey || initializedFieldsRef.current === fieldsKey) return;
+    if (modele.existe) { initializedFieldsRef.current = fieldsKey; return; } // le modèle du type fixe les champs
 
     // Conserver l'ordre choisi pour les champs communs, puis ajouter les
     // champs du type sélectionné. Ainsi le panneau et l'aperçu restent alignés.
     const retained = contextVisibleFields.filter(field => finalFields.includes(field));
     setVisibleFields([...retained, ...finalFields.filter(field => !retained.includes(field))]);
     initializedFieldsRef.current = fieldsKey;
-  }, [isOpen, finalFields.join('|'), contextVisibleFields, setVisibleFields]);
+  }, [isOpen, finalFields.join('|'), contextVisibleFields, setVisibleFields, modele.existe]);
 
   const statisticsRecords = React.useMemo(() => boxes.flatMap(box => box.records), [boxes]);
   if (!isOpen) return null;
@@ -91,7 +95,17 @@ const PrintModal: React.FC<PrintModalProps> = ({
         >
           <div className="no-print sticky top-0 bg-white border-b border-border px-6 py-4 flex items-center justify-between rounded-t-lg z-10">
             <h2 className="text-xl font-bold text-primary">🖨️ {title}</h2>
-            <div className="flex gap-3">
+            <div className="flex gap-3 items-center">
+              {modele.isAdmin && typeIdModele && (
+                <button
+                  onClick={modele.enregistrer}
+                  disabled={modele.saving}
+                  className="bg-surface hover:bg-border text-primary px-4 py-2 rounded font-mono text-sm transition-colors"
+                  title="Les autres utilisateurs verront ces réglages, sans pouvoir les modifier"
+                >
+                  {modele.saving ? 'Enregistrement…' : '💾 Enregistrer comme modèle du type'}
+                </button>
+              )}
               <button
                 onClick={requestPrint}
                 className="bg-accent hover:bg-accent-hover text-white px-4 py-2 rounded font-mono text-sm transition-colors flex items-center gap-2"
@@ -107,8 +121,16 @@ const PrintModal: React.FC<PrintModalProps> = ({
             </div>
           </div>
 
+          {(modele.message || modele.locked) && (
+            <div className="no-print px-6 py-2 text-xs font-mono bg-amber-50 text-amber-800 border-b border-amber-200">
+              {modele.message || (modele.existe
+                ? 'Modèle d’étiquette fixé pour ce type : les réglages ne sont pas modifiables.'
+                : 'Les réglages d’étiquette sont réservés aux administrateurs.')}
+            </div>
+          )}
           <div className="print-modal-content flex flex-1 overflow-hidden">
             <SettingsPanel
+              locked={modele.locked}
             statisticsRecords={statisticsRecords}
               filename={filename}
               total={total}

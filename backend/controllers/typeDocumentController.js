@@ -103,14 +103,14 @@ const assignToAgences = async (req, res) => {
       return res.status(400).json({ success: false, message: 'ID invalide' });
     }
 
-    const { agence_ids = [] } = req.body;
+    const { agence_ids = [], categories } = req.body;
 
     const type = await TypeDocumentModel.findById(id);
     if (!type) {
       return res.status(404).json({ success: false, message: 'Type non trouvé' });
     }
 
-    const updated = await TypeDocumentModel.assignToAgences(id, agence_ids);
+    const updated = await TypeDocumentModel.assignToAgences(id, agence_ids, categories);
 
     res.status(200).json({
       success: true,

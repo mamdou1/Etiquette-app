@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { HierarchyData } from '../services/agenceService';
+import BoiteDossiersPanel from './BoiteDossiersPanel';
 
 // ✅ Définir le type avec 'boite' inclus
 type PrintLevel = 'agence' | 'type' | 'annee' | 'boite';
@@ -53,6 +54,9 @@ const HierarchyTree: React.FC<HierarchyTreeProps> = ({
   getPaginatedBoites,
   metaFields = [],
 }) => {
+  // Boîte dont le contenu (liste des dossiers) est affiché : clé `${typeId}-${numero_boite}`
+  const [boiteOuverte, setBoiteOuverte] = useState<string | null>(null);
+
   // Les étiquettes utilisent les valeurs réellement enregistrées par boîte.
   const findValueInBoite = (boite: any, fieldName: string): string | null => {
     // 1. Vérifier dans meta_values
@@ -235,15 +239,15 @@ const HierarchyTree: React.FC<HierarchyTreeProps> = ({
           <div className="flex items-center gap-3">
             <span className="text-2xl">🏢</span>
             <div>
-              <span className="text-lg font-bold text-primary">{data.agence.nom}</span>
-              <span className="ml-3 text-sm text-muted font-mono">
+              <span className="text-xl font-bold text-primary">{data.agence.nom}</span>
+              <span className="ml-3 text-base text-muted font-mono">
                 {data.total_boites} boîtes • {data.total_documents} documents
               </span>
             </div>
           </div>
           <button
             onClick={() => onPrintBoxes(getAllBoxes(), `Toutes les étiquettes - ${data.agence.nom}`, 'agence')}
-            className="bg-accent hover:bg-accent-hover text-white px-4 py-2 rounded font-mono text-sm transition-colors flex items-center gap-2"
+            className="bg-accent hover:bg-accent-hover text-white px-4 py-2 rounded font-mono text-base transition-colors flex items-center gap-2"
           >
             <PrinterIcon /> Tout imprimer
           </button>
@@ -267,7 +271,7 @@ const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                   <span className="text-xl">{isTypeExpanded ? '📂' : '📁'}</span>
                   <div>
                     <span className="font-medium">{type.nom}</span>
-                    <span className="ml-3 text-sm text-muted font-mono">
+                    <span className="ml-3 text-base text-muted font-mono">
                       {totalBoites} boîtes • {type.total_documents} documents
                     </span>
                   </div>
@@ -278,7 +282,7 @@ const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                       e.stopPropagation();
                       onAddBoite(type.id, type.nom);
                     }}
-                    className="text-green-600 hover:text-green-800 font-mono text-sm px-2 py-1 rounded hover:bg-green-50 transition-colors flex items-center gap-1"
+                    className="text-green-600 hover:text-green-800 font-mono text-base px-2 py-1 rounded hover:bg-green-50 transition-colors flex items-center gap-1"
                   >
                     <PlusIcon /> Ajouter
                   </button>
@@ -287,7 +291,7 @@ const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                       e.stopPropagation();
                       onPrintBoxes(typeBoxes, `Tous les types - ${type.nom}`, 'type');
                     }}
-                    className="text-accent hover:text-red-700 font-mono text-sm px-2 py-1 rounded hover:bg-white/50 transition-colors flex items-center gap-1"
+                    className="text-accent hover:text-red-700 font-mono text-base px-2 py-1 rounded hover:bg-white/50 transition-colors flex items-center gap-1"
                   >
                     <PrinterIcon /> Imprimer
                   </button>
@@ -315,7 +319,7 @@ const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                             <span className="text-lg">{isAnneeExpanded ? '📅' : '📆'}</span>
                             <div>
                               <span className="font-mono font-medium text-accent">{annee.annee}</span>
-                              <span className="ml-3 text-sm text-muted font-mono">
+                              <span className="ml-3 text-base text-muted font-mono">
                                 {annee.total_boites} boîtes • {annee.total_documents} documents
                               </span>
                             </div>
@@ -326,61 +330,87 @@ const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                                 e.stopPropagation();
                                 onPrintBoxes(anneeBoxes, `Année ${annee.annee} - ${type.nom}`, 'annee');
                               }}
-                              className="text-accent hover:text-red-700 font-mono text-sm px-2 py-1 rounded hover:bg-white/50 transition-colors flex items-center gap-1"
+                              className="text-accent hover:text-red-700 font-mono text-base px-2 py-1 rounded hover:bg-white/50 transition-colors flex items-center gap-1"
                             >
                               <PrinterIcon /> Imprimer
                             </button>
-                            <span className="text-muted text-sm">{isAnneeExpanded ? '▼' : '▶'}</span>
+                            <span className="text-muted text-base">{isAnneeExpanded ? '▼' : '▶'}</span>
                           </div>
                         </div>
 
                         {isAnneeExpanded && (
                           <div className="ml-6 mt-1 space-y-1">
-                            {paginatedBoites.map((boite) => (
+                            {paginatedBoites.map((boite) => {
+                              const boiteKey = `${type.id}-${boite.numero_boite}`;
+                              const isBoiteOpen = boiteOuverte === boiteKey;
+                              return (
                               <div
                                 key={boite.numero_boite}
-                                className="flex items-center justify-between p-2 bg-surface/30 hover:bg-surface rounded border border-border/50 transition-colors"
+                                className="bg-surface/30 rounded border border-border/50"
+                              >
+                              <div
+                                className="flex items-center justify-between p-2 hover:bg-surface rounded transition-colors cursor-pointer"
+                                title="Double-cliquez pour voir le contenu de la boîte"
+                                onDoubleClick={() => setBoiteOuverte(isBoiteOpen ? null : boiteKey)}
                               >
                                 <div className="flex items-center gap-3">
                                   <span className="text-lg">📦</span>
                                   <span className="font-mono font-bold text-primary">{boite.numero_boite}</span>
-                                  <span className="text-xs text-muted font-mono">
+                                  <span className="text-sm text-muted font-mono">
                                     {boite.total_documents} docs
                                     {boite.caissiers?.length > 0 && ` • 👤 ${boite.caissiers.join(', ')}`}
                                   </span>
                                 </div>
-                                <button
-                                  onClick={() => {
-                                    const boxes = [{
-                                      boxNumber: boite.numero_boite,
-                                      records: [buildRecord(boite, type.nom, annee.annee)],
-                                      year: annee.annee,
-                                    }];
-                                    onPrintBoxes(boxes, `Boîte ${boite.numero_boite}`, 'boite');
-                                  }}
-                                  className="text-accent hover:text-red-700 font-mono text-sm px-2 py-1 rounded hover:bg-white/50 transition-colors flex items-center gap-1"
-                                >
-                                  <PrinterIcon /> Imprimer
-                                </button>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setBoiteOuverte(isBoiteOpen ? null : boiteKey)}
+                                    className="text-primary hover:underline font-mono text-base px-2 py-1 rounded hover:bg-white/50 transition-colors"
+                                  >
+                                    {isBoiteOpen ? '📂 Masquer le contenu' : '👁 Voir le contenu'}
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      const boxes = [{
+                                        boxNumber: boite.numero_boite,
+                                        records: [buildRecord(boite, type.nom, annee.annee)],
+                                        year: annee.annee,
+                                      }];
+                                      onPrintBoxes(boxes, `Boîte ${boite.numero_boite}`, 'boite');
+                                    }}
+                                    className="text-accent hover:text-red-700 font-mono text-base px-2 py-1 rounded hover:bg-white/50 transition-colors flex items-center gap-1"
+                                  >
+                                    <PrinterIcon /> Imprimer
+                                  </button>
+                                </div>
                               </div>
-                            ))}
+                              {isBoiteOpen && (
+                                <BoiteDossiersPanel
+                                  agenceId={data.agence.id}
+                                  typeId={type.id}
+                                  numeroBoite={String(boite.numero_boite)}
+                                />
+                              )}
+                              </div>
+                              );
+                            })}
 
                             {totalPages > 1 && (
                               <div className="flex justify-center items-center gap-2 pt-2">
                                 <button
                                   onClick={() => setAnneePage(key, Math.max(1, anneePage - 1))}
                                   disabled={anneePage === 1}
-                                  className="px-2 py-1 border border-border rounded text-xs font-mono disabled:opacity-50 hover:bg-surface transition-colors"
+                                  className="px-2 py-1 border border-border rounded text-sm font-mono disabled:opacity-50 hover:bg-surface transition-colors"
                                 >
                                   ◀
                                 </button>
-                                <span className="text-xs font-mono">
+                                <span className="text-sm font-mono">
                                   Page {anneePage} / {totalPages}
                                 </span>
                                 <button
                                   onClick={() => setAnneePage(key, Math.min(totalPages, anneePage + 1))}
                                   disabled={anneePage === totalPages}
-                                  className="px-2 py-1 border border-border rounded text-xs font-mono disabled:opacity-50 hover:bg-surface transition-colors"
+                                  className="px-2 py-1 border border-border rounded text-sm font-mono disabled:opacity-50 hover:bg-surface transition-colors"
                                 >
                                   ▶
                                 </button>

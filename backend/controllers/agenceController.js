@@ -76,11 +76,19 @@ const getAgenceById = async (req, res) => {
 const createAgence = async (req, res) => {
   try {
     const { nom, code } = req.body;
+    const categorie = AgenceModel.normalizeCategorie(req.body.categorie);
     
     if (!nom) {
       return res.status(400).json({
         success: false,
-        message: "Le nom de l'agence est obligatoire",
+        message: "Le nom du service producteur est obligatoire",
+      });
+    }
+
+    if (!categorie) {
+      return res.status(400).json({
+        success: false,
+        message: `Catégorie invalide (${AgenceModel.CATEGORIES.join(", ")})`,
       });
     }
 
@@ -92,11 +100,11 @@ const createAgence = async (req, res) => {
       });
     }
 
-    const agence = await AgenceModel.findOrCreate(nom, code || nom);
+    const agence = await AgenceModel.findOrCreate(nom, code || nom, categorie);
     
     res.status(201).json({
       success: true,
-      message: "Agence créée avec succès",
+      message: "Service producteur créé avec succès",
       data: agence,
     });
   } catch (error) {
@@ -119,7 +127,14 @@ const updateAgence = async (req, res) => {
       });
     }
 
-    const { nom, code, active } = req.body;
+    const { nom, code, active, categorie } = req.body;
+
+    if (categorie !== undefined && !AgenceModel.normalizeCategorie(categorie)) {
+      return res.status(400).json({
+        success: false,
+        message: `Catégorie invalide (${AgenceModel.CATEGORIES.join(", ")})`,
+      });
+    }
 
     const agence = await AgenceModel.findById(id);
     if (!agence) {
@@ -142,6 +157,7 @@ const updateAgence = async (req, res) => {
     const updateData = {};
     if (nom !== undefined) updateData.nom = nom;
     if (code !== undefined) updateData.code = code || nom || agence.nom;
+    if (categorie !== undefined) updateData.categorie = categorie;
     if (active !== undefined) updateData.active = active;
 
     const updated = await AgenceModel.update(id, updateData);
@@ -156,7 +172,7 @@ const updateAgence = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: "Agence mise à jour avec succès",
+      message: "Service producteur mis à jour avec succès",
       data: updatedAgence,
     });
   } catch (error) {

@@ -1,6 +1,102 @@
 const { pool } = require("../config/database");
 
+const CATEGORIES = ["agence", "direction", "service"];
+
+// Catégories dont les services héritent automatiquement d'un type.
+// La table se crée toute seule au premier usage.
+let categoriesTableReady = null;
+const ensureCategoriesTable = () => {
+  if (!categoriesTableReady) {
+    categoriesTableReady = pool
+      .query(
+        `CREATE TABLE IF NOT EXISTS type_document_categories (
+          type_document_id INT NOT NULL,
+          categorie VARCHAR(20) NOT NULL,
+          PRIMARY KEY (type_document_id, categorie)
+        )`,
+      )
+      .catch((error) => {
+        categoriesTableReady = null;
+        throw error;
+      });
+  }
+  return categoriesTableReady;
+};
+
+const cleanCategories = (categories) => [
+  ...new Set(
+    (Array.isArray(categories) ? categories : [])
+      .map((c) => String(c).trim().toLowerCase())
+      .filter((c) => CATEGORIES.includes(c)),
+  ),
+];
+
 const TypeDocumentModel = {
+  CATEGORIES,
+
+  // ─── Catégories héritées par type ────────────────────────────
+  getCategories: async (typeId) => {
+    await ensureCategoriesTable();
+    const [rows] = await pool.execute(
+      "SELECT categorie FROM type_document_categories WHERE type_document_id = ? ORDER BY categorie",
+      [typeId],
+    );
+    return rows.map((r) => r.categorie);
+  },
+
+  // Relie le type à tous les services actifs des catégories données (sans doublon).
+  linkCategoriesToExistingAgences: async (typeId, categories) => {
+    const list = cleanCategories(categories);
+    if (!list.length) return 0;
+    const marks = list.map(() => "?").join(", ");
+    const [result] = await pool.execute(
+      `INSERT INTO agence_type_documents (agence_id, type_document_id)
+       SELECT a.id, ? FROM agences a
+       WHERE a.active = TRUE AND a.categorie IN (${marks})
+         AND NOT EXISTS (
+           SELECT 1 FROM agence_type_documents atd
+           WHERE atd.agence_id = a.id AND atd.type_document_id = ?
+         )`,
+      [typeId, ...list, typeId],
+    );
+    return result.affectedRows;
+  },
+
+  setCategories: async (typeId, categories) => {
+    await ensureCategoriesTable();
+    const list = cleanCategories(categories);
+    await pool.execute(
+      "DELETE FROM type_document_categories WHERE type_document_id = ?",
+      [typeId],
+    );
+    for (const categorie of list) {
+      await pool.execute(
+        "INSERT INTO type_document_categories (type_document_id, categorie) VALUES (?, ?)",
+        [typeId, categorie],
+      );
+    }
+    await TypeDocumentModel.linkCategoriesToExistingAgences(typeId, list);
+    return list;
+  },
+
+  // Un service nouveau (ou qui change de catégorie) reçoit les types de sa catégorie.
+  applyInheritanceToAgence: async (agenceId) => {
+    await ensureCategoriesTable();
+    const [result] = await pool.execute(
+      `INSERT INTO agence_type_documents (agence_id, type_document_id)
+       SELECT a.id, c.type_document_id
+       FROM agences a
+       INNER JOIN type_document_categories c ON c.categorie = a.categorie
+       INNER JOIN type_documents td ON td.id = c.type_document_id AND td.active = TRUE
+       WHERE a.id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM agence_type_documents atd
+           WHERE atd.agence_id = a.id AND atd.type_document_id = c.type_document_id
+         )`,
+      [agenceId],
+    );
+    return result.affectedRows;
+  },
   // ─── Récupérer tous les types ────────────────────────────────
   findAll: async (active = true) => {
     const sql = `
@@ -17,10 +113,22 @@ const TypeDocumentModel = {
     `;
     const [rows] = await pool.execute(sql, [active ? 1 : 0]);
 
+    await ensureCategoriesTable();
+    const [catRows] = await pool.execute(
+      "SELECT type_document_id, categorie FROM type_document_categories ORDER BY categorie",
+    );
+    const categoriesByType = new Map();
+    catRows.forEach((c) => {
+      const list = categoriesByType.get(c.type_document_id) || [];
+      list.push(c.categorie);
+      categoriesByType.set(c.type_document_id, list);
+    });
+
     return rows.map((row) => ({
       ...row,
       agence_ids: row.agence_ids ? row.agence_ids.split(",").map(Number) : [],
       agence_noms: row.agence_noms ? row.agence_noms.split(",") : [],
+      categories_heritees: categoriesByType.get(row.id) || [],
     }));
   },
 
@@ -54,8 +162,11 @@ const TypeDocumentModel = {
 
     if (!rows.length) return null;
 
+    const categories_heritees = await TypeDocumentModel.getCategories(id);
+
     return {
       ...rows[0],
+      categories_heritees,
       agence_ids: rows[0].agence_ids
         ? rows[0].agence_ids.split(",").map(Number)
         : [],
@@ -91,7 +202,7 @@ const TypeDocumentModel = {
   },
 
   // ─── ✅ Affecter un type à des agences ────────────────────────
-  assignToAgences: async (typeId, agenceIds) => {
+  assignToAgences: async (typeId, agenceIds, categories) => {
     // 1. Supprimer les anciennes relations
     await pool.execute(
       "DELETE FROM agence_type_documents WHERE type_document_id = ?",
@@ -104,6 +215,12 @@ const TypeDocumentModel = {
       await pool.execute(
         `INSERT INTO agence_type_documents (agence_id, type_document_id) VALUES ${values}`,
       );
+    }
+
+    // Les catégories cochées sont mémorisées : les services créés plus tard
+    // dans ces catégories recevront le type automatiquement.
+    if (categories !== undefined) {
+      await TypeDocumentModel.setCategories(typeId, categories);
     }
 
     return TypeDocumentModel.findById(typeId);

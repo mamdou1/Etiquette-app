@@ -2,10 +2,20 @@ import { api } from './api';
 
 // ─── INTERFACES ─────────────────────────────────────────────────
 
+// Un service producteur est une agence, une direction ou un service.
+export type CategorieService = 'agence' | 'direction' | 'service';
+
+export const CATEGORIES_SERVICE: { value: CategorieService; label: string }[] = [
+  { value: 'agence', label: 'Agence' },
+  { value: 'direction', label: 'Direction' },
+  { value: 'service', label: 'Service' },
+];
+
 export interface Agence {
   id: number;
   nom: string;
   code: string;
+  categorie?: CategorieService;
   active: boolean;
   created_at?: string;
   updated_at?: string;
@@ -80,10 +90,14 @@ export const getAgenceById = async (id: number): Promise<Agence> => {
 /**
  * Créer une agence
  */
-export const createAgence = async (nom: string, code: string): Promise<Agence> => {
+export const createAgence = async (
+  nom: string,
+  code: string,
+  categorie: CategorieService = 'agence',
+): Promise<Agence> => {
   const response = await api.post<{ success: boolean; data: Agence; message: string }>(
     '/agences',
-    { nom, code }
+    { nom, code, categorie }
   );
   return response.data.data;
 };

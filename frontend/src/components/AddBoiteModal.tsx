@@ -115,7 +115,7 @@ const AddBoiteModal: React.FC<AddBoiteModalProps> = ({
             <div key={mf.id}>
               <label className="block font-mono text-xs text-muted mb-1 font-semibold">
                 {mf.label} {mf.required && <span className="text-accent">*</span>}
-                <span className="text-muted/50 ml-2 text-[10px]">({mf.field_type})</span>
+                <span className="text-muted/50 ml-2 text-xs">({mf.field_type})</span>
               </label>
               {mf.field_type === 'textarea' ? (
                 <textarea

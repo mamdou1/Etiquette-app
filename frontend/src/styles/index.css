@@ -310,6 +310,11 @@ body {
   height: 794px;
 }
 
+.a4-sheet.a4-portrait {
+  width: 794px;  /* 210mm */
+  height: 1123px; /* 297mm */
+}
+
 .a4-sheet:last-child {
   page-break-after: avoid;
 }
@@ -368,8 +373,20 @@ body {
 }
 .label-grid-compact .print-label-content { margin-bottom: 0 !important; min-height: 0; }
 .label-grid-compact .print-label-content > div { padding: 3px !important; }
-.label-grid-compact .print-label-content span { font-size: var(--compact-value-size, 11px) !important; line-height: 1.25 !important; }
+.label-grid-compact .print-label-content span { font-size: calc(var(--compact-value-size, 11px) * var(--fit, 1)) !important; line-height: 1.25 !important; }
 .label-grid-compact .print-label-content .text-center { min-width: 0 !important; }
+
+/* Le contenu cède la place au QR : il peut rétrécir, le QR jamais. */
+.label-card .print-label-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  /* Aligné en haut, comme à l'impression : le début de la liste reste visible */
+  justify-content: flex-start;
+}
+.label-card .print-label-qr {
+  flex: 0 0 auto;
+}
 
 /* ─── Étiquette STYLISÉE ─────────────────────────────── */
 .label-card {
@@ -381,7 +398,7 @@ body {
   border-radius: 4px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   height: 100%;
   min-height: unset;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
@@ -703,6 +720,21 @@ body {
     size: 297mm 210mm;
     margin: 0;
   }
+
+  /* Feuille A4 portrait (l'@page portrait est injecté par PrintPreview) */
+  .a4-sheet.a4-portrait {
+    width: 210mm !important;
+    min-width: 210mm !important;
+    max-width: 210mm !important;
+    height: 296.5mm !important;
+    min-height: 296.5mm !important;
+    max-height: 296.5mm !important;
+  }
+
+  .a4-portrait .label-grid {
+    height: 286.5mm !important;
+    max-height: 286.5mm !important;
+  }
 }
 
 /* ─── Responsive ──────────────────────────────────────── */
@@ -712,6 +744,10 @@ body {
     height: auto;
     padding: 16px;
     aspect-ratio: 297 / 210;
+  }
+
+  .a4-sheet.a4-portrait {
+    aspect-ratio: 210 / 297;
   }
 }
 

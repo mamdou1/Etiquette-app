@@ -15,9 +15,19 @@ const registerSchema = (sequelize) => {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
       nom: { type: DataTypes.STRING(100), allowNull: false, unique: true },
       code: { type: DataTypes.STRING(20), allowNull: false, unique: true },
+      // Service producteur : agence, direction ou service
+      categorie: {
+        type: DataTypes.STRING(20),
+        allowNull: false,
+        defaultValue: "agence",
+      },
       active: { type: DataTypes.BOOLEAN, defaultValue: true },
     },
-    options("agences", [{ fields: ["nom"] }, { fields: ["code"] }]),
+    options("agences", [
+      { fields: ["nom"] },
+      { fields: ["code"] },
+      { fields: ["categorie"] },
+    ]),
   );
 
   const TypeDocument = sequelize.define(

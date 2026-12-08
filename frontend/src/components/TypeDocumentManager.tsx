@@ -16,6 +16,7 @@ import {
   createMetaFieldsBatch,
 } from "../services/metaFieldService";
 import { Agence, getAllAgences } from "../services/agenceService";
+import ServiceSelectParCategorie from "./ServiceSelectParCategorie";
 
 interface TypeDocumentManagerProps {
   agenceId?: number;
@@ -48,11 +49,13 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
     code: string;
     description: string;
     agence_ids: number[];
+    categories: string[];
   }>({
     nom: "",
     code: "",
     description: "",
     agence_ids: [],
+    categories: [],
   });
 
   // ─── États pour le modal MetaField ─────────────────────────
@@ -88,6 +91,9 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
 
   // ─── Pagination MetaFields ──────────────────────────────────
   const [currentPage, setCurrentPage] = useState(1);
+  // Navigation par entité : groupe (agences / directions / services) puis service producteur
+  const [groupe, setGroupe] = useState<'tous' | null>(null);
+  const [serviceChoisi, setServiceChoisi] = useState<number | null>(null);
   const itemsPerPage = 5;
   const totalMetaFields = metaFields.length;
   const totalPages = Math.ceil(totalMetaFields / itemsPerPage);
@@ -95,6 +101,14 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
   );
+
+  const typesVisibles: TypeDocument[] =
+    groupe === 'tous'
+      ? types
+      : serviceChoisi !== null
+        ? types.filter((t) => (t.agence_ids || []).includes(serviceChoisi))
+        : [];
+  const nbTypesDuService = (id: number) => types.filter((t) => (t.agence_ids || []).includes(id)).length;
 
   // ─── Chargement des données ──────────────────────────────────
   const loadData = async () => {
@@ -146,8 +160,8 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
         setSuccess(`✅ Type "${data.nom}" créé avec succès !`);
       }
 
-      if (typeFormData.agence_ids && typeFormData.agence_ids.length > 0) {
-        await assignTypeToAgences(typeId, typeFormData.agence_ids);
+      if ((typeFormData.agence_ids && typeFormData.agence_ids.length > 0) || typeFormData.categories.length > 0) {
+        await assignTypeToAgences(typeId, typeFormData.agence_ids, typeFormData.categories);
       }
 
       closeTypeModal();
@@ -176,6 +190,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
         code: type.code || "",
         description: type.description || "",
         agence_ids: type.agence_ids || [],
+        categories: type.categories_heritees || [],
       });
     } else {
       setEditingType(null);
@@ -184,6 +199,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
         code: "",
         description: "",
         agence_ids: agenceId ? [agenceId] : [],
+        categories: [],
       });
     }
     setError("");
@@ -193,16 +209,47 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
   const closeTypeModal = () => {
     setIsTypeModalOpen(false);
     setEditingType(null);
-    setTypeFormData({ nom: "", code: "", description: "", agence_ids: [] });
+    setTypeFormData({ nom: "", code: "", description: "", agence_ids: [], categories: [] });
   };
 
+  // Cocher une catégorie : le type est attribué à tous ses services, y compris ceux créés plus tard.
+  // Désactiver un champ le fait disparaître des formulaires et des affichages du type.
+  const toggleVisibleMetaField = async (mf: MetaField) => {
+    try {
+      await updateMetaField(mf.id, { visible: !mf.visible });
+      setMetaFields((prev) => prev.map((f) => (f.id === mf.id ? { ...f, visible: !mf.visible } : f)));
+    } catch (err: any) {
+      setError(err.response?.data?.message || "Impossible de modifier la visibilité du champ");
+    }
+  };
+
+  const toggleCategorie = (categorie: string) => {
+    const ids = agences
+      .filter((a) => a.id !== undefined && (a.categorie || 'agence') === categorie)
+      .map((a) => a.id as number);
+    setTypeFormData((prev) => {
+      const active = prev.categories.includes(categorie);
+      return {
+        ...prev,
+        categories: active ? prev.categories.filter((c) => c !== categorie) : [...prev.categories, categorie],
+        agence_ids: active
+          ? prev.agence_ids.filter((id) => !ids.includes(id))
+          : Array.from(new Set([...prev.agence_ids, ...ids])),
+      };
+    });
+  };
+
+  // Décocher un service retire aussi l'héritage automatique de sa catégorie.
   const toggleAgence = (agenceId: number) => {
-    setTypeFormData((prev) => ({
-      ...prev,
-      agence_ids: prev.agence_ids.includes(agenceId)
-        ? prev.agence_ids.filter((id) => id !== agenceId)
-        : [...prev.agence_ids, agenceId],
-    }));
+    const categorie = agences.find((a) => a.id === agenceId)?.categorie || 'agence';
+    setTypeFormData((prev) => {
+      const retire = prev.agence_ids.includes(agenceId);
+      return {
+        ...prev,
+        agence_ids: retire ? prev.agence_ids.filter((id) => id !== agenceId) : [...prev.agence_ids, agenceId],
+        categories: retire ? prev.categories.filter((c) => c !== categorie) : prev.categories,
+      };
+    });
   };
 
   // ─── CRUD MetaField ──────────────────────────────────────────
@@ -442,28 +489,49 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
         </div>
       )}
 
+      {/* ─── CHOIX DU SERVICE PRODUCTEUR ──────────────────────── */}
+      <div className="mb-4">
+        <p className="mb-2 text-sm font-medium text-primary">Service producteur</p>
+        <div className="flex flex-wrap items-end gap-4">
+          <ServiceSelectParCategorie
+            agences={agences}
+            value={serviceChoisi}
+            onChange={(id) => { setServiceChoisi(id); setGroupe(null); }}
+            detail={(a) => `${nbTypesDuService(a.id)} type${nbTypesDuService(a.id) > 1 ? 's' : ''}`}
+          />
+          <button
+            type="button"
+            onClick={() => { setGroupe(groupe === 'tous' ? null : 'tous'); setServiceChoisi(null); }}
+            className={`ui-button ui-button-sm ${groupe === 'tous' ? 'ui-button-primary' : 'ui-button-secondary'}`}
+          >
+            Tous les types
+          </button>
+        </div>
+        {!groupe && serviceChoisi === null && (
+          <p className="mt-2 text-sm text-muted">Choisissez un service producteur pour afficher ses types de documents.</p>
+        )}
+      </div>
+
       {/* ─── TABLEAU TYPES ────────────────────────────────────── */}
       <div className="overflow-x-auto">
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="bg-surface border-b border-border">
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase">Code</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase">Nom</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase">Agences</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase">Statut</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase">Actions</th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Type de document</th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Service producteur</th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Statut</th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {types.map((type) => (
+            {typesVisibles.map((type) => (
               <tr key={type.id} className="border-b border-border hover:bg-surface/50 transition-colors">
-                <td className="px-4 py-3 font-mono text-xs font-bold text-accent">{type.code}</td>
                 <td className="px-4 py-3">{type.nom}</td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1">
                     {type.agence_noms && type.agence_noms.length > 0 ? (
                       type.agence_noms.map((nom, i) => (
-                        <span key={i} className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded text-[10px] font-mono border border-blue-200">
+                        <span key={i} className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded text-xs font-mono border border-blue-200">
                           {nom}
                         </span>
                       ))
@@ -502,7 +570,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
                 </td>
               </tr>
             ))}
-            {types.length === 0 && (
+            {groupe && (groupe === 'tous' || serviceChoisi !== null) && typesVisibles.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-4 py-12 text-center text-muted font-mono">
                   <div className="text-4xl mb-3">📭</div>
@@ -527,20 +595,8 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
             </div>
             <form onSubmit={handleTypeSubmit} className="space-y-4">
               <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">
-                  Code <span className="text-accent">(optionnel)</span>
-                </label>
-                <input
-                  type="text"
-                  value={typeFormData.code}
-                  onChange={(e) => setTypeFormData({ ...typeFormData, code: e.target.value.toUpperCase() })}
-                  className="ui-field uppercase"
-                  placeholder="CODE (ex: PDC)"
-                />
-              </div>
-              <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">
-                  Nom * <span className="text-accent">(ex: Pièces de caisse)</span>
+                <label className="block text-sm font-medium text-primary mb-1.5">
+                  Type de document * <span className="text-accent">(ex: Pièces de caisse)</span>
                 </label>
                 <input
                   type="text"
@@ -552,7 +608,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">Description</label>
+                <label className="block text-sm font-medium text-primary mb-1.5">Description</label>
                 <textarea
                   value={typeFormData.description}
                   onChange={(e) => setTypeFormData({ ...typeFormData, description: e.target.value })}
@@ -563,8 +619,20 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
               </div>
               <div>
                 <label className="block font-mono text-xs text-muted mb-2 font-semibold">
-                  Agences <span className="text-accent">(sélection multiple)</span>
+                  Service producteur <span className="text-accent">(sélection multiple)</span>
                 </label>
+                <div className="flex flex-wrap gap-2 mb-2">
+                  {[['agence', 'Toutes les agences'], ['direction', 'Toutes les directions'], ['service', 'Tous les services']].map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => toggleCategorie(value)}
+                      className={`ui-button text-xs ${typeFormData.categories.includes(value) ? 'ring-2 ring-accent' : ''}`}
+                    >
+                      {typeFormData.categories.includes(value) ? '✓ ' : ''}{label}
+                    </button>
+                  ))}
+                </div>
                 <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto border border-border rounded p-2 bg-surface">
                   {agences.map((agence) => (
                     <label key={agence.id} className="flex items-center gap-2 font-mono text-sm cursor-pointer hover:bg-white px-2 py-1 rounded">
@@ -575,6 +643,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
                         className="w-4 h-4 accent-accent"
                       />
                       <span>{agence.nom}</span>
+                      <span className="text-xs text-muted">({agence.categorie || 'agence'})</span>
                     </label>
                   ))}
                   {agences.length === 0 && (
@@ -582,7 +651,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
                   )}
                 </div>
                 <p className="text-xs text-muted mt-1">
-                  {typeFormData.agence_ids.length} agence{typeFormData.agence_ids.length > 1 ? "s" : ""} sélectionnée{typeFormData.agence_ids.length > 1 ? "s" : ""}
+                  {typeFormData.agence_ids.length} service{typeFormData.agence_ids.length > 1 ? "s" : ""} sélectionné{typeFormData.agence_ids.length > 1 ? "s" : ""}{typeFormData.categories.length > 0 ? ` · héritage automatique : ${typeFormData.categories.join(", ")}` : ""}
                 </p>
               </div>
               {error && <div className="text-sm text-red-600 bg-red-50 px-3 py-2 rounded border border-red-200">❌ {error}</div>}
@@ -602,7 +671,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
       {/* ─── MODAL METAFIELDS (liste) ──────────────────────────── */}
       {isMetaFieldModalOpen && (
         <div className="ui-modal-overlay" onClick={closeMetaFieldModal}>
-          <div className="ui-modal-panel max-w-4xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+          <div className="ui-modal-panel max-w-7xl w-[95vw] max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <h3 className="ui-modal-title">📋 Champs - {selectedTypeNom}</h3>
               <button type="button" onClick={closeMetaFieldModal} className="ui-icon-button text-xl" aria-label="Fermer">✕</button>
@@ -637,22 +706,34 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
                   <table className="w-full text-sm border-collapse">
                     <thead>
                       <tr className="bg-surface border-b border-border">
-                        <th className="px-3 py-2 text-left font-mono text-[10px] text-muted uppercase">Nom</th>
-                        <th className="px-3 py-2 text-left font-mono text-[10px] text-muted uppercase">Label</th>
-                        <th className="px-3 py-2 text-left font-mono text-[10px] text-muted uppercase">Type</th>
-                        <th className="px-3 py-2 text-left font-mono text-[10px] text-muted uppercase">Position</th>
-                        <th className="px-3 py-2 text-left font-mono text-[10px] text-muted uppercase">Actions</th>
+                        <th className="px-3 py-2 text-left text-sm font-semibold text-primary">Nom</th>
+                        <th className="px-3 py-2 text-left text-sm font-semibold text-primary">Label</th>
+                        <th className="px-3 py-2 text-left text-sm font-semibold text-primary">Type</th>
+                        <th className="px-3 py-2 text-left text-sm font-semibold text-primary">Position</th>
+                        <th className="px-3 py-2 text-left text-sm font-semibold text-primary">Obligatoire</th>
+                        <th className="px-3 py-2 text-left text-sm font-semibold text-primary">Visible</th>
+                        <th className="px-3 py-2 text-left text-sm font-semibold text-primary">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {paginatedMetaFields.map((mf) => (
                         <tr key={mf.id} className="border-b border-border hover:bg-surface/50 transition-colors">
-                          <td className="px-3 py-2 font-mono text-xs">{mf.name}</td>
+                          <td className="px-3 py-2 font-mono text-sm">{mf.name}</td>
                           <td className="px-3 py-2">{mf.label}</td>
                           <td className="px-3 py-2">
-                            <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-[10px] font-mono">{mf.field_type}</span>
+                            <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-xs font-mono">{mf.field_type}</span>
                           </td>
                           <td className="px-3 py-2 text-center">{mf.position}</td>
+                          <td className="px-3 py-2 text-center">{mf.required ? "✓" : "—"}</td>
+                          <td className="px-3 py-2 text-center">
+                            <input
+                              type="checkbox"
+                              checked={!!mf.visible}
+                              onChange={() => toggleVisibleMetaField(mf)}
+                              className="h-5 w-5 cursor-pointer"
+                              aria-label={`Afficher le champ ${mf.label}`}
+                            />
+                          </td>
                           <td className="px-3 py-2">
                             <div className="flex gap-1">
                               <button onClick={() => { setEditingMetaField(mf); setIsMetaFieldFormOpen(true); }} className="text-blue-600 hover:text-blue-800 text-xs font-mono px-2 py-1 rounded hover:bg-blue-50">✏️</button>
@@ -663,7 +744,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
                       ))}
                       {metaFields.length === 0 && (
                         <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-muted font-mono">
+                          <td colSpan={7} className="px-4 py-8 text-center text-muted font-mono">
                             <div className="text-4xl mb-3">📭</div>
                             Aucun champ pour ce type<br />
                             <span className="text-xs">Cliquez sur "Ajouter un champ" ou "Ajouter plusieurs" pour commencer</span>
@@ -703,15 +784,15 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
             </div>
             <form onSubmit={handleMetaFieldSubmit} className="space-y-4">
               <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">Nom * <span className="text-accent">(identifiant technique)</span></label>
+                <label className="block text-sm font-medium text-primary mb-1.5">Nom * <span className="text-accent">(identifiant technique)</span></label>
                 <input type="text" value={metaFieldFormData.name} onChange={(e) => setMetaFieldFormData({ ...metaFieldFormData, name: e.target.value.toLowerCase().replace(/\s/g, "_") })} className="ui-field" placeholder="montant" required />
               </div>
               <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">Label * <span className="text-accent">(affiché sur l'étiquette)</span></label>
+                <label className="block text-sm font-medium text-primary mb-1.5">Label * <span className="text-accent">(affiché sur l'étiquette)</span></label>
                 <input type="text" value={metaFieldFormData.label} onChange={(e) => setMetaFieldFormData({ ...metaFieldFormData, label: e.target.value })} className="ui-field" placeholder="Montant" required />
               </div>
               <div>
-                <label className="block font-mono text-xs text-muted mb-1 font-semibold">Type *</label>
+                <label className="block text-sm font-medium text-primary mb-1.5">Type *</label>
                 <select value={metaFieldFormData.field_type} onChange={(e) => setMetaFieldFormData({ ...metaFieldFormData, field_type: e.target.value })} className="ui-field">
                   <option value="text">📝 Texte</option>
                   <option value="number">🔢 Nombre</option>
@@ -723,7 +804,7 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-mono text-xs text-muted mb-1 font-semibold">Position</label>
+                  <label className="block text-sm font-medium text-primary mb-1.5">Position</label>
                   <input type="number" value={metaFieldFormData.position} onChange={(e) => setMetaFieldFormData({ ...metaFieldFormData, position: parseInt(e.target.value) || 0 })} className="ui-field" min="1" />
                 </div>
                 <div className="flex flex-col gap-2">
@@ -758,13 +839,13 @@ const TypeDocumentManager: React.FC<TypeDocumentManagerProps> = ({
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="bg-surface border-b border-border">
-                    <th className="px-2 py-2 text-left font-mono text-[10px] text-muted uppercase">Nom</th>
-                    <th className="px-2 py-2 text-left font-mono text-[10px] text-muted uppercase">Label</th>
-                    <th className="px-2 py-2 text-left font-mono text-[10px] text-muted uppercase">Type</th>
-                    <th className="px-2 py-2 text-left font-mono text-[10px] text-muted uppercase">Pos.</th>
-                    <th className="px-2 py-2 text-left font-mono text-[10px] text-muted uppercase">Req.</th>
-                    <th className="px-2 py-2 text-left font-mono text-[10px] text-muted uppercase">Vis.</th>
-                    <th className="px-2 py-2 text-left font-mono text-[10px] text-muted uppercase"></th>
+                    <th className="px-2 py-2 text-left text-sm font-semibold text-primary">Nom</th>
+                    <th className="px-2 py-2 text-left text-sm font-semibold text-primary">Label</th>
+                    <th className="px-2 py-2 text-left text-sm font-semibold text-primary">Type</th>
+                    <th className="px-2 py-2 text-left text-sm font-semibold text-primary">Pos.</th>
+                    <th className="px-2 py-2 text-left text-sm font-semibold text-primary">Req.</th>
+                    <th className="px-2 py-2 text-left text-sm font-semibold text-primary">Vis.</th>
+                    <th className="px-2 py-2 text-left text-sm font-semibold text-primary"></th>
                   </tr>
                 </thead>
                 <tbody>

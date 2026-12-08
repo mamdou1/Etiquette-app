@@ -1,5 +1,6 @@
 const { pool } = require('../config/database');
 const { now, elapsed } = require('../utils/performance');
+const { ensureDossierSchema, replaceForLabel } = require('./dossierService');
 
 let schemaReady;
 function ensureSchema() {
@@ -14,7 +15,7 @@ function ensureSchema() {
     UNIQUE KEY uniq_label (agence_id, type_document_id, numero_boite),
     FOREIGN KEY (agence_id) REFERENCES agences(id) ON DELETE CASCADE,
     FOREIGN KEY (type_document_id) REFERENCES type_documents(id) ON DELETE CASCADE
-  )`).catch(error => { schemaReady = null; throw error; });
+  )`).then(() => ensureDossierSchema(pool)).catch(error => { schemaReady = null; throw error; });
   return schemaReady;
 }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -90,6 +91,7 @@ async function importLabels(agenceId, typeId, groups, boxField, perf) {
       [agenceId,typeId,group.numero_boite,group.annee,boxField,JSON.stringify(group.rows)], metrics, 'write');
       await writeValues(connection, label, metrics);
       const [stored] = await executeImportQuery(connection, 'SELECT * FROM archive_labels WHERE agence_id=? AND type_document_id=? AND numero_boite=?', [agenceId,typeId,group.numero_boite], metrics, 'read');
+      await replaceForLabel(connection, stored[0]);
       labels.push(present(stored[0]));
     }
     await connection.commit();
@@ -138,6 +140,13 @@ async function resolveLabel(agenceId, typeId, number) {
   await pool.execute(`INSERT INTO archive_labels (agence_id,type_document_id,numero_boite,annee,box_field,rows_json,created_at,updated_at)
     VALUES (?,?,?,?,?,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE id=id`, [agenceId,typeId,number,row.annee,'numero_boite',JSON.stringify([row])]);
   const [saved] = await pool.execute('SELECT * FROM archive_labels WHERE agence_id=? AND type_document_id=? AND numero_boite=?',[agenceId,typeId,number]);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await replaceForLabel(connection, saved[0]);
+    await connection.commit();
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
   return present(saved[0]);
 }
 async function updateLabel(id, data) {
@@ -175,6 +184,7 @@ async function updateLabel(id, data) {
       [number,annee,JSON.stringify(rows),data.qrEnabled,data.qrSize,id]);
     await writeValues(connection, { ...old, numero_boite: number, annee, rows });
     const [saved] = await connection.execute('SELECT * FROM archive_labels WHERE id=?', [id]);
+    await replaceForLabel(connection, saved[0]);
     await connection.commit();
     return { ...present(saved[0]), previousNumeroBoite: old.numero_boite };
   } catch (error) { await connection.rollback(); if (error.code === 'ER_DUP_ENTRY') throw fail('Ce numéro de boîte existe déjà.',409); throw error; }

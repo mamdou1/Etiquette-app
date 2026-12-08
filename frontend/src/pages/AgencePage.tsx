@@ -1,10 +1,13 @@
 import BoxRangeGenerator from '../components/BoxRangeGenerator';
 import { listLabels, labelToRecord, StoredLabel } from '../services/labelService';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import AgenceManager from '../components/AgenceManager';
 import HierarchyTree from '../components/HierarchyTree';
+import ServiceSelectParCategorie from '../components/ServiceSelectParCategorie';
 import PrintModal from '../components/PrintModal';
 import AddBoiteModal from '../components/AddBoiteModal';
+import { estArchiveHistorique } from '../services/typeDocumentService';
 import { Agence, getAllAgences, getAgenceHierarchy, getBoitesByAgence, HierarchyData } from '../services/agenceService';
 import { getMetaFieldsByType, MetaField } from '../services/metaFieldService';
 import { useSettings } from '../contexts/SettingsContext';
@@ -23,21 +26,20 @@ const Toast: React.FC<{ message: string; type?: 'success' | 'error' }> = ({ mess
   );
 };
 
-const SearchIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="11" cy="11" r="8" />
-    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-  </svg>
-);
+interface AgencePageProps {
+  /** « gestion » : liste des services producteurs ; « parcourir » : boîtes et impression par service. */
+  vue?: 'gestion' | 'parcourir';
+}
 
-const AgencePage: React.FC = () => {
+const AgencePage: React.FC<AgencePageProps> = ({ vue = 'gestion' }) => {
   const { setVisibleFields, visibleFields, setFilters } = useSettings();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const demandeImpression = useRef(false);
 
   const [agences, setAgences] = useState<Agence[]>([]);
   const [selectedAgenceId, setSelectedAgenceId] = useState<number | null>(null);
   const [hierarchy, setHierarchy] = useState<HierarchyData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const [expandedTypeId, setExpandedTypeId] = useState<number | null>(null);
@@ -83,10 +85,6 @@ const AgencePage: React.FC = () => {
     try {
       const response = await getAllAgences();
       setAgences(response.data);
-      if (response.data.length > 0 && !selectedAgenceId) {
-        const firstId = response.data[0]?.id;
-        if (firstId) setSelectedAgenceId(firstId);
-      }
     } catch (error) {
       setToast({ message: 'Impossible de charger les agences', type: 'error' });
     }
@@ -97,7 +95,7 @@ const AgencePage: React.FC = () => {
     try {
       const response = await getAgenceHierarchy(agenceId);
       if (response.success) {
-        setHierarchy(response.data);
+        setHierarchy({ ...response.data, types: (response.data.types || []).filter((t: { nom: string }) => !estArchiveHistorique(t.nom)) });
         
         // ✅ Récupérer les MetaFields du premier type
         if (response.data.types && response.data.types.length > 0) {
@@ -144,24 +142,6 @@ const AgencePage: React.FC = () => {
       loadHierarchy(selectedAgenceId);
     }
   }, [selectedAgenceId]);
-
-  const filteredHierarchy = useMemo(() => {
-    if (!hierarchy || !searchQuery) return hierarchy;
-    
-    const filteredTypes = hierarchy.types.filter(type => {
-      const typeMatch = type.nom.toLowerCase().includes(searchQuery.toLowerCase());
-      const anneeMatch = type.annees.some(a => a.annee.includes(searchQuery));
-      const boiteMatch = type.annees.some(a => 
-        a.boites.some(b => b.numero_boite.toLowerCase().includes(searchQuery.toLowerCase()))
-      );
-      return typeMatch || anneeMatch || boiteMatch;
-    });
-    
-    return {
-      ...hierarchy,
-      types: filteredTypes
-    };
-  }, [hierarchy, searchQuery]);
 
   const getTypePage = (typeId: number) => typePages[typeId] || 1;
   const getAnneePage = (key: string) => anneePages[key] || 1;
@@ -295,6 +275,33 @@ const AgencePage: React.FC = () => {
     setToast({ message: 'Étiquette enregistrée en base', type: 'success' });
   };
 
+  // Arrivée depuis la Recherche : sélectionner le service puis ouvrir l'impression de la boîte demandée.
+  useEffect(() => {
+    if (searchParams.get('imprimer') !== '1' || demandeImpression.current) return;
+    const agenceParam = Number(searchParams.get('agence'));
+    if (!agenceParam || agences.length === 0) return;
+    if (selectedAgenceId !== agenceParam) {
+      setSelectedAgenceId(agenceParam);
+      return;
+    }
+    if (!hierarchy || hierarchy.agence.id !== agenceParam || loading) return;
+    const typeParam = searchParams.get('type');
+    const boite = searchParams.get('boite');
+    const annee = searchParams.get('annee') || '';
+    const type = hierarchy.types.find(t => String(t.id) === typeParam);
+    demandeImpression.current = true;
+    setSearchParams({}, { replace: true });
+    if (!type || !boite) {
+      setToast({ message: 'Boîte introuvable pour l’impression', type: 'error' });
+      return;
+    }
+    handlePrintBoxes(
+      [{ boxNumber: boite, year: annee, records: [{ numero_boite: boite, type_document: type.nom, annee, __typeId: String(type.id) }] }],
+      `Boîte ${boite}`,
+      'boite',
+    );
+  }, [searchParams, agences, selectedAgenceId, hierarchy, loading]);
+
   const handlePrint = () => {
     printWithPerformance('agency-print-modal');
   };
@@ -321,44 +328,53 @@ const AgencePage: React.FC = () => {
     <div className="w-full">
       {toast && <Toast message={toast.message} type={toast.type} />}
 
+      {vue === 'gestion' && (
+        <>
+          <div className="mb-6">
+            <h1 className="text-3xl font-bold tracking-tight text-primary">Services producteurs</h1>
+            <p className="text-base text-muted mt-1">
+              Créez et gérez les agences, directions et services producteurs.
+            </p>
+          </div>
+          <AgenceManager />
+        </>
+      )}
+
+      {vue === 'parcourir' && (
+        <>
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-primary">🏢 Gestion des Agences</h1>
-        <p className="text-sm text-muted font-mono mt-1">
-          Gérez les agences et visualisez la hiérarchie des boîtes
+        <h1 className="text-3xl font-bold tracking-tight text-primary">Parcourir les boîtes</h1>
+        <p className="text-base text-muted mt-1">
+          Choisissez un service producteur pour consulter ses boîtes, leur contenu, et imprimer ses étiquettes.
         </p>
       </div>
 
       <div className="mb-6 flex flex-col md:flex-row gap-4 items-start md:items-center">
-        <div className="flex items-center gap-4">
-          <label className="font-mono text-sm text-muted">Agence :</label>
-          <select
-            value={selectedAgenceId || ''}
-            onChange={(e) => setSelectedAgenceId(Number(e.target.value))}
-            className="ui-field w-auto"
-          >
-            {agences.map((agence) => (
-              <option key={agence.id} value={agence.id}>
-                {agence.nom}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-4">
+          <ServiceSelectParCategorie
+            agences={agences}
+            value={selectedAgenceId}
+            onChange={(id) => { setSelectedAgenceId(id); if (!id) setHierarchy(null); }}
+            detail={(a) => (a.active === false ? "inactif" : "")}
+          />
           {loading && (
             <span className="text-muted font-mono text-sm animate-pulse">⏳ Chargement...</span>
           )}
         </div>
 
-        <div className="relative flex-1 max-w-md">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">
-            <SearchIcon />
-          </span>
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Rechercher un type, une année, une boîte..."
-            className="ui-field w-full pl-10 pr-4"
-          />
-        </div>
       </div>
+
+      {hierarchy && !loading && hierarchy.agence.id === selectedAgenceId && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs text-muted">Types de documents :</span>
+          {hierarchy.types.length === 0 && <span className="font-mono text-xs text-muted">aucun</span>}
+          {hierarchy.types.map(t => (
+            <span key={t.id} className="font-mono text-xs px-2 py-1 rounded border border-border bg-surface">
+              {t.nom} · {t.total_boites} boîtes
+            </span>
+          ))}
+        </div>
+      )}
 
       {hierarchy && !loading && hierarchy.agence.id === selectedAgenceId && (
         <BoxRangeGenerator key={selectedAgenceId} hierarchy={hierarchy} onGenerate={async (boxes, title, level) => {
@@ -367,10 +383,10 @@ const AgencePage: React.FC = () => {
         }} />
       )}
 
-      {filteredHierarchy && !loading && (
+      {hierarchy && !loading && (
         <div className="ui-card ui-card-raised p-6">
           <HierarchyTree
-            data={filteredHierarchy}
+            data={hierarchy}
             onPrintBoxes={handlePrintBoxes}
             onAddBoite={handleOpenAddBoite}
             expandedTypeId={expandedTypeId}
@@ -388,19 +404,16 @@ const AgencePage: React.FC = () => {
         </div>
       )}
 
-      {!loading && !filteredHierarchy && (
+      {!loading && !hierarchy && (
         <div className="ui-card text-center py-12">
           <div className="text-5xl mb-4">📭</div>
           <h3 className="text-lg font-medium text-muted">Aucune donnée</h3>
           <p className="text-sm text-muted/60 font-mono">
-            Sélectionnez une agence ou importez des données
+            Sélectionnez un service producteur ou importez des données
           </p>
         </div>
       )}
 
-      <div className="mt-8">
-        <AgenceManager />
-      </div>
 
       <PrintModal
         onLabelSaved={handleLabelSaved}
@@ -431,6 +444,8 @@ const AgencePage: React.FC = () => {
         onSuccess={handleAddBoiteSuccess}
         loading={loadingMetaFields}
       />
+        </>
+      )}
     </div>
   );
 };

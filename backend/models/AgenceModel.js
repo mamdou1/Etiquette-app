@@ -1,6 +1,16 @@
 const { pool } = require("../config/database");
 
+// Un service producteur est une agence, une direction ou un service.
+const CATEGORIES = ["agence", "direction", "service"];
+const normalizeCategorie = (value) => {
+  const categorie = String(value ?? "agence").trim().toLowerCase();
+  return CATEGORIES.includes(categorie) ? categorie : null;
+};
+
 const AgenceModel = {
+  CATEGORIES,
+  normalizeCategorie,
+
   // ─── Trouver une agence par nom ────────────────────────────
   findByNom: async (nom) => {
     const [rows] = await pool.execute(
@@ -32,7 +42,7 @@ const AgenceModel = {
   },
 
   // ─── Créer ou récupérer une agence ─────────────────────────
-  findOrCreate: async (nom, code) => {
+  findOrCreate: async (nom, code, categorie = "agence") => {
     const nomTronque = String(nom).substring(0, 100);
     const codeTronque = code
       ? String(code).substring(0, 50).toUpperCase()
@@ -43,10 +53,13 @@ const AgenceModel = {
 
     const [result] = await pool.execute(
       `INSERT INTO agences
-   (nom, code, active, created_at, updated_at)
-   VALUES (?, ?, TRUE, NOW(), NOW())`,
-      [nomTronque, codeTronque],
+   (nom, code, categorie, active, created_at, updated_at)
+   VALUES (?, ?, ?, TRUE, NOW(), NOW())`,
+      [nomTronque, codeTronque, normalizeCategorie(categorie) || "agence"],
     );
+
+    // Le nouveau service reçoit les types hérités de sa catégorie.
+    await require("./TypeDocumentModel").applyInheritanceToAgence(result.insertId);
 
     const [rows] = await pool.execute("SELECT * FROM agences WHERE id = ?", [
       result.insertId,
@@ -67,6 +80,12 @@ const AgenceModel = {
       fields.push("code = ?");
       values.push(String(data.code).substring(0, 50).toUpperCase());
     }
+    if (data.categorie !== undefined) {
+      const categorie = normalizeCategorie(data.categorie);
+      if (!categorie) return false;
+      fields.push("categorie = ?");
+      values.push(categorie);
+    }
     if (data.active !== undefined) {
       fields.push("active = ?");
       values.push(data.active);
@@ -79,6 +98,9 @@ const AgenceModel = {
       `UPDATE agences SET ${fields.join(", ")} WHERE id = ?`,
       values,
     );
+    if (result.affectedRows > 0 && (data.categorie !== undefined || data.active !== undefined)) {
+      await require("./TypeDocumentModel").applyInheritanceToAgence(id);
+    }
     return result.affectedRows > 0;
   },
 

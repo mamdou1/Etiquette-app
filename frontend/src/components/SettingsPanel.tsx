@@ -24,6 +24,7 @@ function hasActiveFilters(filters: any) {
 }
 
 interface Props {
+  locked?: boolean;
   statisticsRecords?: LabelRecord[];
   fields: string[];
   filename: string;
@@ -43,6 +44,7 @@ interface Props {
 }
 
 const SettingsPanel: React.FC<Props> = ({
+  locked = false,
   fields,
   statisticsRecords = [],
   filename,
@@ -71,6 +73,8 @@ const SettingsPanel: React.FC<Props> = ({
     labelsPerPage,
     labelLayout,
     setLabelLayout,
+    orientation,
+    setOrientation,
     setCols,
     setSize,
     setFontSize,
@@ -298,6 +302,7 @@ const SettingsPanel: React.FC<Props> = ({
         </div>
       </div>
 
+      <fieldset disabled={locked} style={{ display: 'contents' }} onDragStartCapture={locked ? (e) => e.preventDefault() : undefined}>
       <div>
         <div
           className="flex items-center justify-between gap-2 mb-3 cursor-pointer"
@@ -421,6 +426,11 @@ const SettingsPanel: React.FC<Props> = ({
             </button>
           ))}
         </div>
+        <label className="block mt-3 text-xs" htmlFor="label-orientation">Orientation de la feuille</label>
+        <select id="label-orientation" value={orientation} onChange={e => setOrientation(e.target.value as 'landscape' | 'portrait')} className="ui-field mt-1">
+          <option value="landscape">Paysage (couché)</option>
+          <option value="portrait">Portrait (debout)</option>
+        </select>
         <label className="block mt-3 text-xs" htmlFor="label-layout">Disposition</label>
         <select id="label-layout" value={labelLayout} onChange={e => setLabelLayout(e.target.value as 'auto' | 'row')} className="ui-field mt-1">
           <option value="auto">Automatique (2 rangées à partir de 4)</option>
@@ -428,8 +438,8 @@ const SettingsPanel: React.FC<Props> = ({
         </select>
         <p className="mt-2 font-mono text-[10px] text-muted text-center">
           {labelLayout === 'row' || labelsPerPage <= 3
-            ? `${labelsPerPage} colonnes × 1 rangée`
-            : `${Math.ceil(labelsPerPage / 2)} colonnes × 2 rangées`}
+            ? (orientation === 'portrait' ? `1 colonne × ${labelsPerPage} rangées` : `${labelsPerPage} colonnes × 1 rangée`)
+            : (orientation === 'portrait' ? `2 colonnes × ${Math.ceil(labelsPerPage / 2)} rangées` : `${Math.ceil(labelsPerPage / 2)} colonnes × 2 rangées`)}
         </p>
       </div>
 
@@ -707,6 +717,7 @@ const SettingsPanel: React.FC<Props> = ({
         </div>
       </div>
 
+      </fieldset>
       <div className="mt-auto">
         <button
           onClick={onPrint}

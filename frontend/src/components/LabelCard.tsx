@@ -1,7 +1,7 @@
 import { sourceRows } from '../utils/qrStatistics';
 import LabelEditorModal from './LabelEditorModal';
 import { labelToRecord, StoredLabel } from '../services/labelService';
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useMemo, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { isBoxField, resolveBoxNumber } from "../utils/boxField";
 import { createPortal } from "react-dom";
@@ -10,7 +10,7 @@ import { LabelRecord, LabelSize, LabelValue } from "../types";
 import { useSettings } from "../contexts/SettingsContext";
 import formatProductionDates from "../utils/formatProductionDates";
 import { QR_BYTE_LIMIT, splitQrContent } from "../utils/qrParts";
-import { mergeClientFields, isClientNameField, isClientNumberField } from "../utils/clientPairs";
+import { mergeClientFields, isClientNameField, isClientNumberField, DisplayLine } from "../utils/clientPairs";
 import { joinLabelFieldRange } from "../utils/labelFieldRange";
 
 interface Props {
@@ -56,7 +56,7 @@ const LabelCard: React.FC<Props> = ({
   const {
     fontSize,
     fontStyle,
-    fontFamily,
+    fontFamily: settingsFontFamily,
     showQr: globalShowQr,
     valueSpacing,
     qrSpacing,
@@ -64,6 +64,13 @@ const LabelCard: React.FC<Props> = ({
     fieldRange,
     qrStatistics,
   } = useSettings();
+  // Police par défaut plus lisible (DM Sans, déjà chargée dans index.css) ;
+  // une autre police choisie dans les réglages reste respectée.
+  const DEFAULT_LABEL_FONT = '"DM Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+  const fontFamily =
+    !settingsFontFamily || /^\s*["']?arial/i.test(settingsFontFamily)
+      ? DEFAULT_LABEL_FONT
+      : settingsFontFamily;
   const showQr = record.__qrEnabled === 'true' ? true : record.__qrEnabled === 'false' ? false : globalShowQr;
   const displayBoxPrefix = boxPrefix.trim() || "Boîte N°";
 
@@ -179,7 +186,7 @@ const getDisplayLabel = (key: string): string => {
 
   // ─── Récupération des valeurs (EXCLURE l'agence) ─────────
   const displayValues = useMemo(() => {
-    const result: Array<{ name: string; value: string; multiline?: boolean }> = [];
+    const result: Array<{ name: string; value: string; multiline?: boolean; groups?: DisplayLine[][] }> = [];
     const finish = () => {
       const boxFields = result.filter((field) => isNumberField(field.name));
       const preferred =
@@ -395,6 +402,55 @@ const qrContent = useMemo(() => {
   const colorIndex = Math.min(fieldCount - 1, labelColors.length - 1);
   const color = labelColors[Math.max(0, colorIndex)];
 
+  // ─── Taille des paires "numéro : nom" : suit le curseur « Valeur » ───
+  // Réglable dans « Contenu et espacement » > Valeur (la moitié de la valeur choisie).
+  const PAIR_SIZE_RATIO = 0.5;
+  const pairSizePx = Math.max(6, Math.round(fontSize.valueSize * PAIR_SIZE_RATIO));
+
+  // ─── Ajustement automatique : la liste rétrécit pour ne jamais déborder ───
+  // Le bloc central occupe la place libre au-dessus du QR. S'il est trop grand
+  // (beaucoup d'enregistrements), on réduit --fit jusqu'à ce que tout tienne.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const fitSignature = [
+    displayValues.map((field) => field.value).join("|"),
+    pairSizePx,
+    valueSize,
+    renderedQrSize,
+    showQr,
+    fontFamily,
+  ].join("#");
+
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const MIN_FIT = 0.4;
+    const overflows = () =>
+      el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+    const fit = () => {
+      let scale = 1;
+      el.style.setProperty("--fit", "1");
+      while (scale > MIN_FIT && overflows()) {
+        scale = Math.max(MIN_FIT, scale * 0.94);
+        el.style.setProperty("--fit", scale.toFixed(3));
+      }
+    };
+    fit();
+
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    observer?.observe(el);
+    const printQuery = window.matchMedia?.("print");
+    window.addEventListener("beforeprint", fit);
+    window.addEventListener("resize", fit);
+    printQuery?.addEventListener?.("change", fit);
+    document.fonts?.ready.then(fit);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("beforeprint", fit);
+      window.removeEventListener("resize", fit);
+      printQuery?.removeEventListener?.("change", fit);
+    };
+  }, [fitSignature]);
+
   return (
     <div
       data-perf-label-card="true"
@@ -435,6 +491,7 @@ const qrContent = useMemo(() => {
         <>
           {/* Valeurs centrales avec espaces - Utilise valueSize */}
           <div
+            ref={contentRef}
             className="print-label-content flex-1 text-center "
             style={{
               display: "flex",
@@ -443,7 +500,7 @@ const qrContent = useMemo(() => {
             }}
           >
 
-{displayValues.map(({ name, value, multiline }, index) => {
+{displayValues.map(({ name, value, multiline, groups }, index) => {
   const isBoxNumber = isNumberField(name);
 
   const datePattern = /\d{2}\/\d{2}\/\d{4}/g;
@@ -452,6 +509,29 @@ const qrContent = useMemo(() => {
   const displayLabel = isBoxNumber
     ? displayBoxPrefix
     : name;
+
+  // Numéro de boîte : "Boîte N° 24" sur une seule ligne, libellé et numéro à la même taille
+  if (isBoxNumber && !multiline) {
+    return (
+      <div
+        key={index}
+        className="p-1.5 rounded bg-white/50 hover:bg-white/80 transition-colors"
+      >
+        <span
+          className={`text-primary ${valueWeightClass} ${valueItalicClass}`}
+          style={{
+            fontSize: valueSize,
+            fontFamily,
+            lineHeight: "1.2",
+            fontWeight: 800,
+            wordBreak: "break-word",
+          }}
+        >
+          <span style={{ fontSize: "0.8em" }}>{displayLabel}</span> {value}
+        </span>
+      </div>
+    );
+  }
 
   // Affichage des champs contenant plusieurs dates
   if (!multiline && found && found.length > 1 && !value.includes(" à ")) {
@@ -494,25 +574,77 @@ const qrContent = useMemo(() => {
       key={index}
       className="font-mono p-1.5 rounded bg-white/50 hover:bg-white/80 transition-colors"
     >
-      <div
-        className="text-sm font-bold text-gray-700 mb-1"
-        style={{ fontFamily }}
-      >
-        {displayLabel}
-      </div>
+      {displayLabel && (
+        <div
+          className="text-sm font-bold text-gray-700 mb-1"
+          style={{ fontFamily }}
+        >
+          {displayLabel}
+        </div>
+      )}
 
-      <span
-        className={`text-primary ${valueWeightClass} ${valueItalicClass}`}
-        style={{
-          fontSize: valueSize,
-          fontFamily,
-          whiteSpace: multiline ? "pre-line" : "normal",
-          wordBreak: "break-word",
-          lineHeight: "1.4",
-        }}
-      >
-        {value || "—"}
-      </span>
+      {multiline && groups ? (
+        // Un bloc par enregistrement : N° compte (gras), N° client, Nom client.
+        // Même police et même taille pour toutes les lignes.
+        groups.map((lines, groupIndex) => (
+          <span
+            key={groupIndex}
+            className={`text-primary ${valueItalicClass}`}
+            style={{
+              display: "block",
+              fontSize: `calc(${pairSizePx}px * var(--fit, 1))`,
+              fontFamily,
+              wordBreak: "break-word",
+              lineHeight: "1.45",
+              marginTop: groupIndex === 0 ? 0 : "0.5em",
+            }}
+          >
+            {lines.map((line, lineIndex) => (
+              <span
+                key={lineIndex}
+                style={
+                  line.segments
+                    ? {
+                        display: "flex",
+                        flexWrap: "wrap",
+                        justifyContent: "center",
+                        columnGap: "1.5em",
+                      }
+                    : {
+                        display: "block",
+                        fontWeight: line.bold ? 700 : 400,
+                        fontSize: line.large ? "1.4em" : undefined,
+                      }
+                }
+              >
+                {line.segments
+                  ? line.segments.map((segment, segmentIndex) => (
+                      <span
+                        key={segmentIndex}
+                        style={{ fontWeight: segment.bold ? 700 : 400, whiteSpace: "nowrap" }}
+                      >
+                        {segment.text}
+                      </span>
+                    ))
+                  : line.text}
+              </span>
+            ))}
+          </span>
+        ))
+      ) : (
+        <span
+          className={`text-primary ${valueWeightClass} ${valueItalicClass}`}
+          style={{
+            fontSize: multiline ? `calc(${pairSizePx}px * var(--fit, 1))` : valueSize,
+            fontFamily,
+            whiteSpace: multiline ? "pre-line" : "normal",
+            wordBreak: "break-word",
+            lineHeight: "1.4",
+          }}
+        >
+          {value || "—"}
+        </span>
+      )}
     </div>
   );
 })}
@@ -716,6 +848,12 @@ function findValue(
   }
   return undefined;
 }
+function splitClientValues(value: string): string[] {
+  return String(value)
+    .split(/\s*[,;\n|]\s*/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 function getValue(record: LabelRecord, key: string): LabelValue | undefined {
   if (record[key] !== undefined && record[key] !== null && record[key] !== "") {
@@ -739,12 +877,6 @@ function getValue(record: LabelRecord, key: string): LabelValue | undefined {
   }
 
   return undefined;
-}
-function splitClientValues(value: string): string[] {
-  return String(value)
-    .split(/\s*[,;\n|]\s*/)
-    .map((item) => item.trim())
-    .filter(Boolean);
 }
 
 export default React.memo(LabelCard);
