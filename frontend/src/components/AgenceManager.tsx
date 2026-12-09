@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   Agence,
   getAllAgences,
   createAgence,
   updateAgence,
+  CATEGORIES_SERVICE,
+  CategorieService,
   deleteAgence,
   deleteAgencePermanent,
 } from "../services/agenceService";
@@ -22,16 +24,80 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [agenceToDelete, setAgenceToDelete] = useState<Agence | null>(null);
   const [editingAgence, setEditingAgence] = useState<Agence | null>(null);
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{ nom: string; code: string; categorie: CategorieService }>({
     nom: "",
     code: "",
+    categorie: "agence",
   });
   const [filterActive, setFilterActive] = useState<boolean | undefined>(undefined);
+  // Un onglet par catégorie : on n'affiche jamais tous les services à la fois
+  const [categorieActive, setCategorieActive] = useState<CategorieService>("agence");
+  const [recherche, setRecherche] = useState("");
+  const [page, setPage] = useState(1);
+  const PAR_PAGE = 10;
+  // Sélection multiple et changement de catégorie en lot
+  const [selection, setSelection] = useState<Set<number>>(new Set());
+  const [categorieCible, setCategorieCible] = useState<CategorieService | "">("");
+  const [changementEnCours, setChangementEnCours] = useState(false);
+
+  const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const categorieDe = (a: Agence) => (a.categorie || "agence") as CategorieService;
+  const nbParCategorie = (cat: CategorieService) => agences.filter((a) => categorieDe(a) === cat).length;
+  const visibles = useMemo(() => {
+    const q = norm(recherche.trim());
+    return agences
+      .filter((a) => categorieDe(a) === categorieActive && (!q || norm(a.nom).includes(q)))
+      .sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+  }, [agences, categorieActive, recherche]);
+  const nbPages = Math.max(1, Math.ceil(visibles.length / PAR_PAGE));
+  const pageCourante = Math.min(page, nbPages);
+  const pageItems = visibles.slice((pageCourante - 1) * PAR_PAGE, pageCourante * PAR_PAGE);
+  const toutesLaPageCochees = pageItems.length > 0 && pageItems.every((a) => selection.has(a.id));
+  const quelquesUnesCochees = pageItems.some((a) => selection.has(a.id));
+  const toggleUn = (id: number) =>
+    setSelection((prev) => {
+      const suivant = new Set(prev);
+      if (suivant.has(id)) suivant.delete(id); else suivant.add(id);
+      return suivant;
+    });
+  const toggleLaPage = () =>
+    setSelection((prev) => {
+      const suivant = new Set(prev);
+      if (toutesLaPageCochees) pageItems.forEach((a) => suivant.delete(a.id));
+      else pageItems.forEach((a) => suivant.add(a.id));
+      return suivant;
+    });
+  const selectionnerTousLesResultats = () => setSelection(new Set(visibles.map((a) => a.id)));
+  const toutDeselectionner = () => { setSelection(new Set()); setCategorieCible(""); };
+
+  const libelleCategorie = CATEGORIES_SERVICE.find((c) => c.value === categorieActive)?.label || "Service";
 
   // ─── Charger les agences ────────────────────────────────────
   useEffect(() => {
     loadAgences();
   }, [filterActive]);
+
+  const handleChangerCategorie = async () => {
+    if (!categorieCible || selection.size === 0) return;
+    const ids = Array.from(selection);
+    const libelleCible = CATEGORIES_SERVICE.find((c) => c.value === categorieCible)?.label.toLowerCase() || categorieCible;
+    setChangementEnCours(true);
+    setError("");
+    setSuccess("");
+    const resultats = await Promise.allSettled(ids.map((id) => updateAgence(id, { categorie: categorieCible })));
+    const echecs = resultats.filter((r) => r.status === "rejected").length;
+    const reussis = ids.length - echecs;
+    if (reussis > 0) {
+      setSuccess(`✅ ${reussis} service${reussis > 1 ? "s" : ""} déplacé${reussis > 1 ? "s" : ""} vers la catégorie « ${libelleCible} ».`);
+    }
+    if (echecs > 0) {
+      setError(`${echecs} service${echecs > 1 ? "s n'ont" : " n'a"} pas pu être modifié${echecs > 1 ? "s" : ""}. Réessayez.`);
+    }
+    setSelection(new Set());
+    setCategorieCible("");
+    await loadAgences();
+    setChangementEnCours(false);
+  };
 
   const loadAgences = async () => {
     try {
@@ -58,8 +124,8 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
       // ✅ Si code vide, utiliser le nom comme code
       const code = formData.code.trim() || formData.nom.toUpperCase();
       
-      const agence = await createAgence(formData.nom, code);
-      setSuccess(`✅ Agence "${agence.nom}" créée avec succès !`);
+      const agence = await createAgence(formData.nom, code, formData.categorie);
+      setSuccess(`✅ Service producteur "${agence.nom}" créé avec succès !`);
       await loadAgences();
       closeModal();
     } catch (err: any) {
@@ -80,8 +146,9 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
       const agence = await updateAgence(editingAgence.id, {
         nom: formData.nom,
         code: code,
+        categorie: formData.categorie,
       });
-      setSuccess(`✅ Agence "${agence.nom}" mise à jour avec succès !`);
+      setSuccess(`✅ Service producteur "${agence.nom}" mis à jour avec succès !`);
       await loadAgences();
       closeModal();
     } catch (err: any) {
@@ -129,12 +196,14 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
       setFormData({
         nom: agence.nom,
         code: agence.code || "",
+        categorie: agence.categorie || "agence",
       });
     } else {
       setEditingAgence(null);
       setFormData({
         nom: "",
         code: "",
+        categorie: "agence",
       });
     }
     setError("");
@@ -145,7 +214,7 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
   const closeModal = () => {
     setIsModalOpen(false);
     setEditingAgence(null);
-    setFormData({ nom: "", code: "" });
+    setFormData({ nom: "", code: "", categorie: "agence" });
     setError("");
   };
 
@@ -169,10 +238,10 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
   }
 
   return (
-    <div className="p-6 bg-white rounded-lg shadow-sm">
+    <div className="ui-card ui-card-raised p-6">
       {/* En-tête */}
       <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-        <h2 className="text-2xl font-bold text-primary">🏢 Gestion des Agences</h2>
+        <h2 className="text-xl font-bold text-primary">Services producteurs</h2>
         <div className="flex gap-3">
           <select
             value={filterActive === undefined ? "all" : filterActive ? "active" : "inactive"}
@@ -182,7 +251,7 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
               else if (val === "active") setFilterActive(true);
               else setFilterActive(false);
             }}
-            className="border border-border px-3 py-2 rounded font-mono text-sm focus:outline-none focus:border-accent"
+            className="ui-field w-auto"
           >
             <option value="all">Toutes</option>
             <option value="active">Actives</option>
@@ -190,9 +259,9 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
           </select>
           <button
             onClick={() => openModal()}
-            className="bg-accent hover:bg-red-700 text-white px-4 py-2 rounded font-mono text-sm transition-colors flex items-center gap-2"
+            className="ui-button ui-button-primary"
           >
-            <span className="text-lg font-bold">+</span> Nouvelle Agence
+            <span className="text-lg font-bold">+</span> Nouveau service producteur
           </button>
         </div>
       </div>
@@ -209,31 +278,114 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
         </div>
       )}
 
+      {/* Catégories */}
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label="Catégorie de service producteur" className="flex flex-wrap gap-2">
+          {CATEGORIES_SERVICE.map((c) => {
+            const actif = categorieActive === c.value;
+            return (
+              <button
+                key={c.value}
+                type="button"
+                role="tab"
+                aria-selected={actif}
+                onClick={() => { setCategorieActive(c.value); setRecherche(""); setPage(1); toutDeselectionner(); }}
+                className={`ui-button ui-button-sm ${actif ? "ui-button-primary" : "ui-button-secondary"}`}
+              >
+                {c.label}s ({nbParCategorie(c.value)})
+              </button>
+            );
+          })}
+        </div>
+        <input
+          type="search"
+          value={recherche}
+          onChange={(e) => { setRecherche(e.target.value); setPage(1); }}
+          placeholder={`Rechercher parmi les ${libelleCategorie.toLowerCase()}s…`}
+          aria-label="Rechercher un service producteur"
+          className="ui-field w-full sm:w-72"
+        />
+      </div>
+
+      {/* Actions groupées */}
+      {selection.size > 0 && (
+        <div role="region" aria-label="Actions sur la sélection" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3">
+          <span className="font-medium text-primary">
+            {selection.size} sélectionné{selection.size > 1 ? "s" : ""}
+          </span>
+          {selection.size < visibles.length && (
+            <button type="button" onClick={selectionnerTousLesResultats} className="text-sm font-medium text-accent hover:underline">
+              Sélectionner les {visibles.length} {libelleCategorie.toLowerCase()}s
+            </button>
+          )}
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <label htmlFor="categorie-cible" className="text-sm text-muted">Changer la catégorie en</label>
+            <select
+              id="categorie-cible"
+              value={categorieCible}
+              onChange={(e) => setCategorieCible(e.target.value as CategorieService | "")}
+              disabled={changementEnCours}
+              className="ui-field !min-h-10 !w-auto"
+            >
+              <option value="">Choisir…</option>
+              {CATEGORIES_SERVICE.filter((c) => c.value !== categorieActive).map((c) => (
+                <option key={c.value} value={c.value}>{c.label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleChangerCategorie}
+              disabled={!categorieCible || changementEnCours}
+              className="ui-button ui-button-primary ui-button-sm"
+            >
+              {changementEnCours ? "Application…" : "Appliquer"}
+            </button>
+            <button type="button" onClick={toutDeselectionner} disabled={changementEnCours} className="ui-button ui-button-secondary ui-button-sm">
+              Tout désélectionner
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tableau */}
       <div className="overflow-x-auto">
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="bg-surface border-b-2 border-border">
-              {/* <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase tracking-wider">ID</th> */}
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase tracking-wider">Code</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase tracking-wider">Nom</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase tracking-wider">Statut</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase tracking-wider">Créée le</th>
-              <th className="px-4 py-3 text-left font-mono text-[10px] text-muted uppercase tracking-wider">Actions</th>
+              {/* <th className="px-4 py-3 text-left text-sm font-semibold text-primary">ID</th> */}
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  aria-label="Sélectionner toute la page"
+                  checked={toutesLaPageCochees}
+                  ref={(el) => { if (el) el.indeterminate = !toutesLaPageCochees && quelquesUnesCochees; }}
+                  onChange={toggleLaPage}
+                  className="h-4 w-4 cursor-pointer accent-[rgb(230,57,70)]"
+                />
+              </th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Nom</th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Statut</th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Créée le</th>
+              <th className="px-4 py-3 text-left text-sm font-semibold text-primary">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {agences.map((agence) => (
+            {pageItems.map((agence) => (
               <tr 
                 key={agence.id} 
                 className={`border-b border-border hover:bg-surface/50 transition-colors ${
-                  selectedId === agence.id ? "bg-accent-light" : ""
+                  selectedId === agence.id || selection.has(agence.id) ? "bg-accent-light" : ""
                 }`}
                 onClick={() => onSelect?.(agence)}
               >
-                {/* <td className="px-4 py-3 font-mono text-xs text-muted">{agence.id}</td> */}
-                <td className="px-4 py-3 font-mono text-xs font-bold text-accent">
-                  {agence.code || "—"}
+                <td className="w-10 px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Sélectionner ${agence.nom}`}
+                    checked={selection.has(agence.id)}
+                    onChange={() => toggleUn(agence.id)}
+                    className="h-4 w-4 cursor-pointer accent-[rgb(230,57,70)]"
+                  />
                 </td>
                 <td className="px-4 py-3 font-medium">{agence.nom}</td>
                 <td className="px-4 py-3">
@@ -277,13 +429,14 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
                 </td>
               </tr>
             ))}
-            {agences.length === 0 && (
+            {pageItems.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-muted font-mono">
-                  <div className="text-4xl mb-3">📭</div>
-                  Aucune agence enregistrée
+                <td colSpan={5} className="px-4 py-12 text-center text-muted">
+                  {recherche
+                    ? `Aucun résultat pour « ${recherche} »`
+                    : `Aucun élément dans la catégorie ${libelleCategorie.toLowerCase()}`}
                   <br />
-                  <span className="text-xs">Cliquez sur "Nouvelle Agence" pour en créer une</span>
+                  <span className="text-sm">Cliquez sur « Nouveau service producteur » pour en créer un</span>
                 </td>
               </tr>
             )}
@@ -291,25 +444,30 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
         </table>
       </div>
 
-      {/* Stats */}
-      <div className="mt-4 text-xs text-muted font-mono">
-        {agences.length} agence{agences.length > 1 ? "s" : ""} trouvée{agences.length > 1 ? "s" : ""}
-        {filterActive !== undefined && (
-          <span className="ml-2">
-            ({filterActive ? "actives" : "inactives"})
-          </span>
+      {/* Compteur et pagination */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+        <span>
+          {visibles.length} {libelleCategorie.toLowerCase()}{visibles.length > 1 ? "s" : ""}
+          {filterActive !== undefined && <span className="ml-2">({filterActive ? "actifs" : "inactifs"})</span>}
+        </span>
+        {nbPages > 1 && (
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setPage(Math.max(1, pageCourante - 1))} disabled={pageCourante === 1} className="ui-button ui-button-secondary ui-button-sm">Précédent</button>
+            <span>Page {pageCourante} / {nbPages}</span>
+            <button type="button" onClick={() => setPage(Math.min(nbPages, pageCourante + 1))} disabled={pageCourante === nbPages} className="ui-button ui-button-secondary ui-button-sm">Suivant</button>
+          </div>
         )}
       </div>
 
       {/* ─── MODAL DE CRÉATION/ÉDITION ────────────────────────── */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={closeModal}>
-          <div className="bg-white rounded-lg p-6 max-w-md w-full max-h-screen overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-4">
+        <div className="ui-modal-overlay" onClick={closeModal}>
+          <div className="ui-modal-panel max-w-md max-h-screen overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="ui-modal-header">
               <h3 className="text-lg font-bold text-primary">
-                {editingAgence ? "✏️ Modifier l'agence" : "🏢 Nouvelle agence"}
+                {editingAgence ? "✏️ Modifier le service producteur" : "🏢 Nouveau service producteur"}
               </h3>
-              <button onClick={closeModal} className="text-muted hover:text-primary text-xl">
+              <button type="button" onClick={closeModal} className="ui-icon-button text-xl" aria-label="Fermer">
                 ✕
               </button>
             </div>
@@ -317,28 +475,30 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
             <form onSubmit={editingAgence ? handleUpdate : handleCreate}>
               <div className="space-y-4">
                 <div>
-                  <label className="block font-mono text-xs text-muted mb-1 font-semibold">
-                    Code <span className="text-accent">(optionnel - laissé vide = prend le nom)</span>
+                  <label className="block text-sm font-medium text-primary mb-1.5">
+                    Catégorie *
                   </label>
-                  <input
-                    type="text"
-                    value={formData.code}
-                    onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                    className="w-full border border-border px-4 py-2.5 rounded focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all font-mono text-sm uppercase"
-                    placeholder="CODE (ex: DGEI)"
-                  />
+                  <select
+                    value={formData.categorie}
+                    onChange={(e) => setFormData({ ...formData, categorie: e.target.value as CategorieService })}
+                    className="ui-field"
+                  >
+                    {CATEGORIES_SERVICE.map((c) => (
+                      <option key={c.value} value={c.value}>{c.label}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
-                  <label className="block font-mono text-xs text-muted mb-1 font-semibold">
+                  <label className="block text-sm font-medium text-primary mb-1.5">
                     Nom * <span className="text-accent">(ex: Direction Générale)</span>
                   </label>
                   <input
                     type="text"
                     value={formData.nom}
                     onChange={(e) => setFormData({ ...formData, nom: e.target.value.toUpperCase() })}
-                    className="w-full border border-border px-4 py-2.5 rounded focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all font-mono text-sm"
-                    placeholder="NOM DE L'AGENCE"
+                    className="ui-field"
+                    placeholder="NOM DU SERVICE PRODUCTEUR"
                     required
                   />
                 </div>
@@ -350,17 +510,17 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
                 </div>
               )}
 
-              <div className="flex gap-3 mt-6">
+              <div className="ui-modal-actions">
                 <button
                   type="submit"
-                  className="flex-1 bg-accent hover:bg-red-700 text-white py-2.5 rounded font-mono text-sm transition-colors flex items-center justify-center gap-2"
+                  className="ui-button ui-button-primary flex-1"
                 >
                   {editingAgence ? "💾 Mettre à jour" : "✨ Créer"}
                 </button>
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="flex-1 bg-surface hover:bg-border text-primary py-2.5 rounded font-mono text-sm transition-colors"
+                  className="ui-button ui-button-secondary flex-1"
                 >
                   Annuler
                 </button>
@@ -372,13 +532,13 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
 
       {/* ─── MODAL DE SUPPRESSION ────────────────────────────── */}
       {isDeleteModalOpen && agenceToDelete && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={closeDeleteModal}>
-          <div className="bg-white rounded-lg p-6 max-w-md w-full shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-4">
+        <div className="ui-modal-overlay" onClick={closeDeleteModal}>
+          <div className="ui-modal-panel max-w-md" onClick={(e) => e.stopPropagation()}>
+            <div className="ui-modal-header">
               <h3 className="text-lg font-bold text-red-600">
                 {agenceToDelete.active ? "🗑️ Désactiver l'agence" : "🗑️ Supprimer l'agence"}
               </h3>
-              <button onClick={closeDeleteModal} className="text-muted hover:text-primary text-xl">
+              <button type="button" onClick={closeDeleteModal} className="ui-icon-button text-xl" aria-label="Fermer">
                 ✕
               </button>
             </div>
@@ -393,21 +553,21 @@ const AgenceManager: React.FC<AgenceManagerProps> = ({ onSelect, selectedId }) =
             <div className="mt-4 p-3 bg-surface rounded border border-border">
               <p className="text-xs font-mono">
                 <strong>ID:</strong> {agenceToDelete.id}<br />
-                <strong>Code:</strong> {agenceToDelete.code || "—"}<br />
+                
                 <strong>Nom:</strong> {agenceToDelete.nom}
               </p>
             </div>
 
-            <div className="flex gap-3 mt-6">
+            <div className="ui-modal-actions">
               <button
                 onClick={agenceToDelete.active ? handleDelete : handleDeletePermanent}
-                className="flex-1 bg-red-600 hover:bg-red-700 text-white py-2.5 rounded font-mono text-sm transition-colors flex items-center justify-center gap-2"
+                className="ui-button ui-button-danger flex-1"
               >
                 {agenceToDelete.active ? "🗑️ Désactiver" : "🗑️ Supprimer"}
               </button>
               <button
                 onClick={closeDeleteModal}
-                className="flex-1 bg-surface hover:bg-border text-primary py-2.5 rounded font-mono text-sm transition-colors"
+                className="ui-button ui-button-secondary flex-1"
               >
                 Annuler
               </button>
